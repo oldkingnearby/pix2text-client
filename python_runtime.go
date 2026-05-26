@@ -415,24 +415,15 @@ func (r *PythonRuntime) downloadInstaller() (string, error) {
 		return dst, nil
 	}
 
-	// 国内镜像放前面：python.org 在中国大陆经常无法连通，
-	// 如果放第一个会让用户对着"检查 Python"屏幕等几分钟没有反馈。
-	urls := []string{
-		fmt.Sprintf("https://mirrors.huaweicloud.com/python/%s/%s", r.version, fileName),
-		fmt.Sprintf("https://mirrors.aliyun.com/python-release/windows/%s", fileName),
-		fmt.Sprintf("https://www.python.org/ftp/python/%s/%s", r.version, fileName),
+	// 只用华为云镜像。python.org 在国内常不通，曾经导致首次安装卡住没反馈；
+	// 单镜像出问题时用户自己重试就行，再加 fallback 反而拖时间。
+	url := fmt.Sprintf("https://mirrors.huaweicloud.com/python/%s/%s", r.version, fileName)
+	r.log("Python安装", "正在下载: "+url)
+	if err := r.downloadFile(url, dst); err != nil {
+		r.log("Python安装", "下载失败: "+err.Error())
+		return "", fmt.Errorf("从华为云镜像下载 Python 失败: %w", err)
 	}
-	var lastErr error
-	for i, url := range urls {
-		r.log("Python安装", fmt.Sprintf("正在从源 %d/%d 下载: %s", i+1, len(urls), url))
-		if err := r.downloadFile(url, dst); err == nil {
-			return dst, nil
-		} else {
-			r.log("Python安装", fmt.Sprintf("源 %d/%d 下载失败: %s", i+1, len(urls), err.Error()))
-			lastErr = err
-		}
-	}
-	return "", lastErr
+	return dst, nil
 }
 
 // installerHTTPClient 是下载安装包时用的 HTTP 客户端。
