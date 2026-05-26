@@ -159,6 +159,13 @@ export class RuntimeStatus {
      * @param {Partial<RuntimeStatus>} [$$source = {}] - The source object to create the RuntimeStatus.
      */
     constructor($$source = {}) {
+        if (!("appVersion" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["appVersion"] = "";
+        }
         if (!("pythonVersion" in $$source)) {
             /**
              * @member
@@ -236,6 +243,20 @@ export class RuntimeStatus {
              */
             this["clipboardImageOK"] = false;
         }
+        if (!("updateIpnsPath" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["updateIpnsPath"] = "";
+        }
+        if (!("updateManifestUrl" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["updateManifestUrl"] = "";
+        }
 
         Object.assign(this, $$source);
     }
@@ -290,5 +311,103 @@ export class TaskUpdate {
     static createFrom($$source = {}) {
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         return new TaskUpdate(/** @type {Partial<TaskUpdate>} */($$parsedSource));
+    }
+}
+
+export class UpdateInfo {
+    /**
+     * Creates a new UpdateInfo instance.
+     * @param {Partial<UpdateInfo>} [$$source = {}] - The source object to create the UpdateInfo.
+     */
+    constructor($$source = {}) {
+        if (!("currentVersion" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["currentVersion"] = "";
+        }
+        if (!("latestVersion" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["latestVersion"] = "";
+        }
+        if (!("ipnsPath" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["ipnsPath"] = "";
+        }
+        if (!("manifestUrl" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["manifestUrl"] = "";
+        }
+        if (!("releaseUrl" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["releaseUrl"] = "";
+        }
+        if (!("downloadUrl" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["downloadUrl"] = "";
+        }
+        if (!("sha256" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["sha256"] = "";
+        }
+        if (!("notes" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["notes"] = "";
+        }
+        if (!("publishedAt" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["publishedAt"] = "";
+        }
+        if (!("updateAvailable" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["updateAvailable"] = false;
+        }
+        if (!("error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new UpdateInfo instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {UpdateInfo}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new UpdateInfo(/** @type {Partial<UpdateInfo>} */($$parsedSource));
     }
 }

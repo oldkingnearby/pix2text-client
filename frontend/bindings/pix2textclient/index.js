@@ -12,5 +12,6 @@ export {
     ConvertResult,
     OCRResult,
     RuntimeStatus,
-    TaskUpdate
+    TaskUpdate,
+    UpdateInfo
 } from "./models.js";

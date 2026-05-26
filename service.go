@@ -18,17 +18,20 @@ const (
 )
 
 type RuntimeStatus struct {
-	PythonVersion    string `json:"pythonVersion"`
-	PythonPath       string `json:"pythonPath"`
-	PythonReady      bool   `json:"pythonReady"`
-	PipReady         bool   `json:"pipReady"`
-	Pix2TextReady    bool   `json:"pix2textReady"`
-	Pix2TextStatus   string `json:"pix2textStatus"`
-	Pix2TextPort     int    `json:"pix2textPort"`
-	Hotkey           string `json:"hotkey"`
-	RuntimeRoot      string `json:"runtimeRoot"`
-	LastError        string `json:"lastError"`
-	ClipboardImageOK bool   `json:"clipboardImageOK"`
+	AppVersion        string `json:"appVersion"`
+	PythonVersion     string `json:"pythonVersion"`
+	PythonPath        string `json:"pythonPath"`
+	PythonReady       bool   `json:"pythonReady"`
+	PipReady          bool   `json:"pipReady"`
+	Pix2TextReady     bool   `json:"pix2textReady"`
+	Pix2TextStatus    string `json:"pix2textStatus"`
+	Pix2TextPort      int    `json:"pix2textPort"`
+	Hotkey            string `json:"hotkey"`
+	RuntimeRoot       string `json:"runtimeRoot"`
+	LastError         string `json:"lastError"`
+	ClipboardImageOK  bool   `json:"clipboardImageOK"`
+	UpdateIPNSPath    string `json:"updateIpnsPath"`
+	UpdateManifestURL string `json:"updateManifestUrl"`
 }
 
 type OCRResult struct {
@@ -90,6 +93,7 @@ func (s *ClientService) ServiceStartup(ctx context.Context, options application.
 		return nil
 	}
 	s.hotkeyStop = stop
+	go s.checkForUpdateOnStartup()
 	return nil
 }
 
@@ -118,17 +122,20 @@ func (s *ClientService) GetStatus() RuntimeStatus {
 	p2tStatus, port := s.p2t.Status()
 	clipboardOK, _ := ClipboardContainsImage()
 	return RuntimeStatus{
-		PythonVersion:    DefaultPythonVersion,
-		PythonPath:       pyPath,
-		PythonReady:      s.runtime.IsPythonReady(),
-		PipReady:         s.runtime.IsPipReady(),
-		Pix2TextReady:    s.runtime.IsPix2TextReadyQuick(),
-		Pix2TextStatus:   p2tStatus,
-		Pix2TextPort:     port,
-		Hotkey:           DefaultHotkeyLabel,
-		RuntimeRoot:      filepath.Dir(filepath.Dir(pyPath)),
-		LastError:        s.lastError,
-		ClipboardImageOK: clipboardOK,
+		AppVersion:        AppVersion,
+		PythonVersion:     DefaultPythonVersion,
+		PythonPath:        pyPath,
+		PythonReady:       s.runtime.IsPythonReady(),
+		PipReady:          s.runtime.IsPipReady(),
+		Pix2TextReady:     s.runtime.IsPix2TextReadyQuick(),
+		Pix2TextStatus:    p2tStatus,
+		Pix2TextPort:      port,
+		Hotkey:            DefaultHotkeyLabel,
+		RuntimeRoot:       filepath.Dir(filepath.Dir(pyPath)),
+		LastError:         s.lastError,
+		ClipboardImageOK:  clipboardOK,
+		UpdateIPNSPath:    AutoUpdateIPNSPath,
+		UpdateManifestURL: AutoUpdateManifestURL,
 	}
 }
 

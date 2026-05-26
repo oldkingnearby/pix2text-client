@@ -11,6 +11,9 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+//go:embed build/appicon.png
+var appIcon []byte
+
 func init() {
 	application.RegisterEvent[OCRResult]("ocr:result")
 	application.RegisterEvent[TaskUpdate]("task:update")
@@ -33,6 +36,7 @@ func main() {
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 	})
+	app.SetIcon(appIcon)
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:             "main",
@@ -77,6 +81,10 @@ func main() {
 	menu.Add("打开命令日志").OnClick(func(*application.Context) {
 		logWindow.Show().Focus()
 	})
+	menu.Add("检查更新").OnClick(func(*application.Context) {
+		window.Show().Focus()
+		go service.CheckForUpdate()
+	})
 	menu.AddSeparator()
 	menu.Add("退出").OnClick(func(*application.Context) {
 		service.Shutdown()
@@ -85,6 +93,7 @@ func main() {
 
 	tray := app.SystemTray.New()
 	tray.SetTooltip("Pix2Text 助手")
+	tray.SetIcon(appIcon)
 	tray.SetMenu(menu)
 	tray.AttachWindow(window)
 

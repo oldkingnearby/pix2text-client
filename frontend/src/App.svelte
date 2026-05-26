@@ -4,6 +4,7 @@ import {Events} from "@wailsio/runtime";
 import {ClientService} from "../bindings/pix2textclient";
 
 let status = $state({
+  appVersion: "0.1.0",
   pythonVersion: "3.12",
   pythonPath: "",
   pythonReady: false,
@@ -15,8 +16,20 @@ let status = $state({
   runtimeRoot: "",
   lastError: "",
   clipboardImageOK: false,
+  updateIpnsPath: "",
+  updateManifestUrl: "",
 });
 let task = $state({kind: "就绪", status: "ready", message: "可以开始使用"});
+let update = $state({
+  currentVersion: "",
+  latestVersion: "",
+  ipnsPath: "",
+  manifestUrl: "",
+  releaseUrl: "",
+  downloadUrl: "",
+  updateAvailable: false,
+  error: "",
+});
 let ocr = $state({text: "", raw: "", imagePath: "", imageDataUrl: "", error: ""});
 let convertResult = $state({outputDir: "", markdown: "", log: "", error: ""});
 let pdfPath = $state("");
@@ -101,6 +114,18 @@ async function startServer() {
   await runAction("server", () => ClientService.StartPix2Text());
 }
 
+async function checkUpdate() {
+  const result = await runAction("update", () => ClientService.CheckForUpdate());
+  if (result) {
+    update = result;
+  }
+}
+
+async function openUpdate() {
+  const url = update.releaseUrl || update.downloadUrl || status.updateManifestUrl;
+  await runAction("openUpdate", () => ClientService.OpenUpdateURL(url));
+}
+
 async function recognizeClipboard() {
   const result = await runAction("ocr", () => ClientService.RecognizeClipboardImage());
   if (result) {
@@ -172,7 +197,7 @@ function messageFrom(error) {
   <section class="header">
     <div class="brand">
       <h1>Pix2Text 助手</h1>
-      <p>Python {status.pythonVersion} · 快捷键 {status.hotkey}</p>
+      <p>v{status.appVersion || "0.1.0"} · Python {status.pythonVersion} · 快捷键 {status.hotkey}</p>
     </div>
 
     <div class="status-strip">
@@ -188,6 +213,10 @@ function messageFrom(error) {
       {busy === "runtime" ? "正在修复..." : runtimeReady() ? "检查运行环境" : "安装/修复运行环境"}
     </button>
     <button onclick={startServer} disabled={!!busy}>{busy === "server" ? "正在启动..." : "启动识别服务"}</button>
+    <button onclick={checkUpdate} disabled={!!busy}>{busy === "update" ? "正在检查..." : "检查更新"}</button>
+    {#if update.updateAvailable}
+      <button class="secondary" onclick={openUpdate} disabled={!!busy}>{busy === "openUpdate" ? "正在打开..." : "打开下载页"}</button>
+    {/if}
     <button class="primary" onclick={recognizeClipboard} disabled={!!busy}>
       {busy === "ocr" ? "正在识别..." : "识别剪贴板图片"}
     </button>

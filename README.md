@@ -13,6 +13,8 @@ Pix2Text 助手是一个面向 Windows 的 Pix2Text 桌面客户端，使用 Wai
 - 系统托盘菜单支持显示主窗口、打开命令日志、识别剪贴板图片和退出。
 - 独立命令日志窗口，实时显示安装、启动、转换等命令输出。
 - 自动安装或修复 Python 3.12、pip、Pix2Text 以及 Pix2Text 服务需要的依赖模块。
+- 使用自定义应用图标，窗口、托盘和 Windows 安装包共享同一套图标资源。
+- 启动时自动检查更新，也可以从主界面或托盘菜单手动检查更新。
 
 ## 运行环境
 
@@ -85,6 +87,47 @@ wails3 build
 bin\pix2text-client.exe
 ```
 
+生成 Windows 安装包：
+
+```powershell
+wails3 package
+```
+
+默认输出：
+
+```text
+bin\pix2text-client-amd64-installer.exe
+```
+
+## 自动更新
+
+客户端内置更新源：
+
+```text
+/ipns/pix2text-client.oldking.club
+```
+
+默认通过公共网关读取：
+
+```text
+https://ipfs.io/ipns/pix2text-client.oldking.club/latest.json
+```
+
+`latest.json` 建议格式：
+
+```json
+{
+  "version": "0.1.0",
+  "release_url": "https://github.com/oldkingnearby/pix2text-client/releases/tag/v0.1.0",
+  "download_url": "https://github.com/oldkingnearby/pix2text-client/releases/download/v0.1.0/pix2text-client-amd64-installer.exe",
+  "sha256": "",
+  "notes": "首次公开版本",
+  "published_at": "2026-05-26T00:00:00+08:00"
+}
+```
+
+自动更新的打包和 IPNS 上传脚本不放入公开仓库；公开仓库只保留客户端检查逻辑。安装包可以发布到 GitHub Releases，IPNS 清单中的下载地址指向对应 Release 资产。
+
 ## 项目结构
 
 ```text
@@ -94,6 +137,7 @@ bin\pix2text-client.exe
 ├── pix2text.go           # Pix2Text 服务启动、识别、PDF 转换
 ├── python_runtime.go     # Python/Pix2Text 安装与依赖修复
 ├── service.go            # Wails 后端服务
+├── update.go             # 自动更新检查
 ├── main.go               # 窗口、托盘和应用入口
 └── frontend              # Svelte 前端
 ```

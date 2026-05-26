@@ -11,11 +11,20 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as $models from "./models.js";
 
 /**
+ * @returns {$CancellablePromise<$models.UpdateInfo>}
+ */
+export function CheckForUpdate() {
+    return $Call.ByID(2910584920).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * @returns {$CancellablePromise<$models.CommandLog[]>}
  */
 export function ClearLogs() {
     return $Call.ByID(3963926032).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType1($result);
+        return $$createType2($result);
     }));
 }
 
@@ -27,7 +36,7 @@ export function ClearLogs() {
  */
 export function ConvertPDF(pdfPath, outputRoot, languages) {
     return $Call.ByID(2625402177, pdfPath, outputRoot, languages).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType2($result);
+        return $$createType3($result);
     }));
 }
 
@@ -36,7 +45,7 @@ export function ConvertPDF(pdfPath, outputRoot, languages) {
  */
 export function EnsureRuntime() {
     return $Call.ByID(4044413320).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType3($result);
+        return $$createType4($result);
     }));
 }
 
@@ -45,7 +54,7 @@ export function EnsureRuntime() {
  */
 export function GetLogs() {
     return $Call.ByID(2379794173).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType1($result);
+        return $$createType2($result);
     }));
 }
 
@@ -54,8 +63,16 @@ export function GetLogs() {
  */
 export function GetStatus() {
     return $Call.ByID(2854387736).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType3($result);
+        return $$createType4($result);
     }));
+}
+
+/**
+ * @param {string} url
+ * @returns {$CancellablePromise<void>}
+ */
+export function OpenUpdateURL(url) {
+    return $Call.ByID(1985933804, url);
 }
 
 /**
@@ -77,7 +94,7 @@ export function PickPDF() {
  */
 export function RecognizeClipboardImage() {
     return $Call.ByID(3861025557).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType5($result);
     }));
 }
 
@@ -93,7 +110,7 @@ export function Shutdown() {
  */
 export function StartPix2Text() {
     return $Call.ByID(1521426848).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType3($result);
+        return $$createType4($result);
     }));
 }
 
@@ -102,13 +119,14 @@ export function StartPix2Text() {
  */
 export function StopPix2Text() {
     return $Call.ByID(4032057888).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType3($result);
+        return $$createType4($result);
     }));
 }
 
 // Private type creation functions
-const $$createType0 = $models.CommandLog.createFrom;
-const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = $models.ConvertResult.createFrom;
-const $$createType3 = $models.RuntimeStatus.createFrom;
-const $$createType4 = $models.OCRResult.createFrom;
+const $$createType0 = $models.UpdateInfo.createFrom;
+const $$createType1 = $models.CommandLog.createFrom;
+const $$createType2 = $Create.Array($$createType1);
+const $$createType3 = $models.ConvertResult.createFrom;
+const $$createType4 = $models.RuntimeStatus.createFrom;
+const $$createType5 = $models.OCRResult.createFrom;

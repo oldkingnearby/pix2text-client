@@ -7,9 +7,9 @@
 			"ProductVersion": "0.1.0",
 			"CompanyName": "ODK",
 			"FileDescription": "Windows client for Pix2Text OCR and PDF to Markdown",
-			"LegalCopyright": "© 2026, My Company",
-			"ProductName": "Pix2Text Client",
-			"Comments": "This is a comment"
+			"LegalCopyright": "(c) 2026, ODK",
+			"ProductName": "Pix2Text 助手",
+			"Comments": "Pix2Text Windows client"
 		}
 	}
 }
