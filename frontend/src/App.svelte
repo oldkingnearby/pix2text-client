@@ -58,12 +58,14 @@ let batchOutputRoot = $state("");
 let batchLanguage = $state("en,ch_sim");
 let batchSelected = $state([]);
 let batchListBox = $state(null);
+let updateDismissed = $state(false);
 
-const longRunningBusy = () => busy === "pdf" || busy === "runtime";
+const longRunningBusy = () => busy === "pdf" || busy === "runtime" || busy === "performUpdate";
 const busyTitle = () => {
   switch (busy) {
     case "pdf": return "正在转换 PDF";
     case "runtime": return "正在准备运行环境";
+    case "performUpdate": return "正在下载新版本";
     default: return "正在处理";
   }
 };
@@ -101,6 +103,12 @@ onMount(() => {
   Events.On("batch:update", (event) => {
     if (event.data) {
       batch = event.data;
+    }
+  });
+  Events.On("update:info", (event) => {
+    if (event.data) {
+      update = event.data;
+      if (event.data.updateAvailable) updateDismissed = false;
     }
   });
   if (isBatchWindow) {
@@ -173,7 +181,17 @@ async function checkUpdate() {
   const result = await runAction("update", () => ClientService.CheckForUpdate());
   if (result) {
     update = result;
+    if (result.updateAvailable) updateDismissed = false;
   }
+}
+
+async function performUpdate() {
+  updateDismissed = false;
+  await runAction("performUpdate", () => ClientService.PerformUpdate());
+}
+
+function dismissUpdate() {
+  updateDismissed = true;
 }
 
 async function openLogWindow() {
@@ -457,13 +475,25 @@ function unwrapErrorString(str) {
     <button onclick={checkUpdate} disabled={!!busy}>{busy === "update" ? "正在检查..." : "检查更新"}</button>
     <button class="secondary" onclick={openBatchWindow}>批量转换</button>
     <button class="secondary" onclick={openLogWindow}>命令日志</button>
-    {#if update.updateAvailable}
-      <span class="update-tip">发现新版本 {update.latestVersion}，点击系统弹窗确认更新</span>
-    {/if}
     <button class="primary" onclick={recognizeClipboard} disabled={!!busy}>
       {busy === "ocr" ? "正在识别..." : "识别剪贴板图片"}
     </button>
   </section>
+
+  {#if update.updateAvailable && !updateDismissed}
+    <section class="update-banner">
+      <div class="update-banner-text">
+        <strong>发现新版本 {update.latestVersion}</strong>
+        <span>当前 {update.currentVersion || status.appVersion}，点击「立即更新」下载并自动安装</span>
+      </div>
+      <div class="update-banner-actions">
+        <button class="primary" onclick={performUpdate} disabled={!!busy}>
+          {busy === "performUpdate" ? "正在下载..." : "立即更新"}
+        </button>
+        <button class="secondary" onclick={dismissUpdate} disabled={busy === "performUpdate"}>稍后</button>
+      </div>
+    </section>
+  {/if}
 
   <section class={`notice ${taskTone()}`}>
     <span>{task.kind}</span>
@@ -628,11 +658,12 @@ function unwrapErrorString(str) {
     grid-template-areas:
       "header"
       "actions"
+      "update"
       "notice"
       "error"
       "workspace"
       "runtime";
-    grid-template-rows: auto auto auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto auto auto minmax(0, 1fr) auto;
     gap: 14px;
     height: 100vh;
     padding: 18px 22px;
@@ -640,12 +671,17 @@ function unwrapErrorString(str) {
 
   .header,
   .actions,
+  .update-banner,
   .notice,
   .error-box,
   .workspace,
   .runtime-path {
     width: min(1380px, 100%);
     margin: 0 auto;
+  }
+
+  .update-banner {
+    grid-area: update;
   }
 
   .header {
@@ -741,13 +777,41 @@ function unwrapErrorString(str) {
     min-width: 148px;
   }
 
-  .update-tip {
-    color: #94620d;
+  .update-banner {
+    width: min(1380px, 100%);
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 16px;
+    border: 1px solid #f0d6a1;
+    border-radius: 10px;
+    background: linear-gradient(90deg, #fff8e8, #fff3d4);
+    flex-wrap: wrap;
+  }
+
+  .update-banner-text {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .update-banner-text strong {
+    color: #5a3d0a;
+    font-size: 14px;
+    font-weight: 700;
+  }
+
+  .update-banner-text span {
+    color: #7d5d24;
     font-size: 12px;
-    font-weight: 600;
-    padding: 0 8px;
-    line-height: 38px;
-    word-break: keep-all;
+  }
+
+  .update-banner-actions {
+    display: flex;
+    gap: 10px;
+    flex-shrink: 0;
   }
 
   .modal-overlay {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -22,7 +23,7 @@ const (
 
 // AppVersion 是应用版本号。发版前请同步更新 build/config.yml 中的 info.version。
 // 也可以在构建时通过 -ldflags "-X main.AppVersion=x.y.z" 覆盖。
-var AppVersion = "0.2.1"
+var AppVersion = "0.2.2"
 
 var updateClient = &http.Client{Timeout: 30 * time.Second}
 
@@ -112,6 +113,10 @@ func (s *ClientService) checkForUpdate(silent bool) (UpdateInfo, error) {
 	info.UpdateAvailable = info.LatestVersion != AppVersion
 	s.addLog("自动更新", fmt.Sprintf("远端版本 %s，当前 %s", info.LatestVersion, AppVersion))
 
+	// 不论是否有新版本，都把最新 UpdateInfo 推给前端，
+	// 让主界面的"立即更新"横幅在自动检查时也能显示。
+	s.emitUpdateInfo(info)
+
 	if !info.UpdateAvailable {
 		message := fmt.Sprintf("当前已是最新版本 %s", AppVersion)
 		if !silent {
@@ -120,48 +125,20 @@ func (s *ClientService) checkForUpdate(silent bool) (UpdateInfo, error) {
 		return info, nil
 	}
 
-	s.emit("自动更新", "ready", fmt.Sprintf("发现新版本 %s", info.LatestVersion))
-	go s.promptUpdate(info.LatestVersion)
+	// 不用 Wails 系统对话框：v3 alpha 在 Windows 下用的是原生 MB_YESNO，
+	// 按钮文字是系统固定的英文 Yes/No，自定义 label 既显示不出来、回调也匹配不上。
+	// 改成 emit 一个高亮事件，主界面挂个"立即更新"按钮，用户点了直接调 PerformUpdate。
+	s.emit("自动更新", "available", fmt.Sprintf("发现新版本 %s（当前 %s），点击「立即更新」开始下载", info.LatestVersion, AppVersion))
+	s.showMainWindow()
 	return info, nil
 }
 
-func (s *ClientService) promptUpdate(latestVersion string) {
+func (s *ClientService) emitUpdateInfo(info UpdateInfo) {
 	app := application.Get()
 	if app == nil {
 		return
 	}
-
-	s.showMainWindow()
-
-	dialog := app.Dialog.Question().
-		SetTitle("发现新版本").
-		SetMessage(fmt.Sprintf("发现新版本 %s（当前 %s），是否立即下载并安装？", latestVersion, AppVersion))
-
-	yesBtn := dialog.AddButton("立即更新")
-	noBtn := dialog.AddButton("稍后")
-	dialog.SetDefaultButton(yesBtn)
-	dialog.SetCancelButton(noBtn)
-
-	var confirmed bool
-	yesBtn.OnClick(func() {
-		confirmed = true
-	})
-	dialog.Show()
-
-	if !confirmed {
-		return
-	}
-
-	if err := s.PerformUpdate(); err != nil {
-		s.addLog("自动更新", "更新失败: "+err.Error())
-		s.emit("自动更新", "error", err.Error())
-		if app := application.Get(); app != nil {
-			app.Dialog.Error().
-				SetTitle("更新失败").
-				SetMessage("更新失败: " + err.Error()).
-				Show()
-		}
-	}
+	app.Event.Emit("update:info", info)
 }
 
 // PerformUpdate 下载最新安装包并通过延时脚本静默运行，然后退出当前应用。
@@ -175,46 +152,76 @@ func (s *ClientService) PerformUpdate() error {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
+		s.emit("自动更新", "error", err.Error())
 		return err
 	}
 	req.Header.Set("User-Agent", "pix2text-client/"+AppVersion)
 
-	downloadClient := &http.Client{Timeout: 30 * time.Minute}
+	downloadClient := &http.Client{
+		Timeout: 30 * time.Minute,
+		Transport: &http.Transport{
+			DialContext:           (&net.Dialer{Timeout: 15 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   15 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+		},
+	}
 	resp, err := downloadClient.Do(req)
 	if err != nil {
+		s.addLog("自动更新", "连接失败: "+err.Error())
+		s.emit("自动更新", "error", err.Error())
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("下载安装包失败: HTTP %d", resp.StatusCode)
+		err := fmt.Errorf("下载安装包失败: HTTP %d", resp.StatusCode)
+		s.addLog("自动更新", err.Error())
+		s.emit("自动更新", "error", err.Error())
+		return err
 	}
 
 	out, err := os.CreateTemp(os.TempDir(), "pix2text-update-*.exe")
 	if err != nil {
+		s.emit("自动更新", "error", err.Error())
 		return err
 	}
 	tempPath := out.Name()
-	s.addLog("自动更新", "保存到 "+tempPath)
-	if _, err := io.Copy(out, resp.Body); err != nil {
+	s.addLog("自动更新", fmt.Sprintf("保存到 %s（共 %.1f MB）", tempPath, float64(resp.ContentLength)/1048576))
+
+	progress := &downloadProgress{
+		total:   resp.ContentLength,
+		logf:    s.addLog,
+		scope:   "自动更新",
+		started: time.Now(),
+		lastLog: time.Now(),
+	}
+	if _, err := io.Copy(io.MultiWriter(out, progress), resp.Body); err != nil {
 		out.Close()
 		os.Remove(tempPath)
+		s.addLog("自动更新", "下载中断: "+err.Error())
+		s.emit("自动更新", "error", err.Error())
 		return err
 	}
 	if err := out.Close(); err != nil {
 		os.Remove(tempPath)
+		s.emit("自动更新", "error", err.Error())
 		return err
 	}
+	s.addLog("自动更新", fmt.Sprintf("下载完成: %.1f MB，用时 %s",
+		float64(progress.written)/1048576, time.Since(progress.started).Round(time.Second)))
 
 	batPath := filepath.Join(os.TempDir(), "run_pix2text_installer.bat")
 	script := fmt.Sprintf("@echo off\r\ntimeout /t 3 /nobreak > NUL\r\nstart \"\" \"%s\" /S\r\n(goto) 2>nul & del \"%s\"\r\n", tempPath, batPath)
 	if err := os.WriteFile(batPath, []byte(script), 0644); err != nil {
+		s.emit("自动更新", "error", err.Error())
 		return err
 	}
 
-	s.addLog("自动更新", "启动安装脚本，准备退出应用...")
+	s.addLog("自动更新", "启动安装脚本，3 秒后开始静默安装，本应用即将退出")
+	s.emit("自动更新", "running", "下载完成，3 秒后开始安装并自动重启应用...")
 	cmd := exec.Command("cmd", "/C", batPath)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	if err := cmd.Start(); err != nil {
+		s.emit("自动更新", "error", err.Error())
 		return err
 	}
 

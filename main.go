@@ -19,6 +19,7 @@ func init() {
 	application.RegisterEvent[TaskUpdate]("task:update")
 	application.RegisterEvent[CommandLog]("log:entry")
 	application.RegisterEvent[BatchStatus]("batch:update")
+	application.RegisterEvent[UpdateInfo]("update:info")
 }
 
 func main() {
