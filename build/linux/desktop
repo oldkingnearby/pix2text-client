@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=Pix2Text Client
+Comment=Windows client for Pix2Text OCR and PDF to Markdown
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/pix2text-client.exe %u
+Terminal=false
+Type=Application
+Icon=pix2text-client.exe
+Categories=Utility;
+StartupWMClass=pix2text-client.exe
+
+ 
