@@ -11,7 +11,7 @@ info:
   description: "Windows client for Pix2Text OCR and PDF to Markdown" # The application description
   copyright: "(c) 2026, ODK" # Copyright text
   comments: "Pix2Text Windows client" # Comments
-  version: "0.2.2" # The application version
+  version: "0.2.3" # The application version
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension
   #                               # If not set and Assets.car exists, defaults to "appicon"

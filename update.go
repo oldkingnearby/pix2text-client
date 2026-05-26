@@ -23,7 +23,7 @@ const (
 
 // AppVersion 是应用版本号。发版前请同步更新 build/config.yml 中的 info.version。
 // 也可以在构建时通过 -ldflags "-X main.AppVersion=x.y.z" 覆盖。
-var AppVersion = "0.2.2"
+var AppVersion = "0.2.3"
 
 var updateClient = &http.Client{Timeout: 30 * time.Second}
 

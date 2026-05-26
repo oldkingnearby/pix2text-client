@@ -443,7 +443,14 @@ var installerHTTPClient = &http.Client{
 }
 
 func (r *PythonRuntime) downloadFile(url string, dst string) error {
-	resp, err := installerHTTPClient.Get(url)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	// huaweicloud 镜像看到 Go 默认 UA "Go-http-client/1.1" 会直接返回 HTTP 418，
+	// 必须伪装成浏览器才放行。
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	resp, err := installerHTTPClient.Do(req)
 	if err != nil {
 		return err
 	}
