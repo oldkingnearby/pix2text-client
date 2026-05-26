@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -79,6 +80,12 @@ func (r *PythonRuntime) invalidateReadyCache() {
 
 func (r *PythonRuntime) SetLogger(logf func(scope, line string)) {
 	r.logf = logf
+}
+
+func (r *PythonRuntime) log(scope, line string) {
+	if r.logf != nil {
+		r.logf(scope, line)
+	}
 }
 
 func (r *PythonRuntime) PythonPath() (string, error) {
@@ -207,11 +214,13 @@ func (r *PythonRuntime) EnsurePython() error {
 		return err
 	}
 
+	r.log("Python安装", "未检测到 Python "+r.version+"，准备下载安装包...")
 	installer, err := r.downloadInstaller()
 	if err != nil {
 		return err
 	}
 
+	r.log("Python安装", "正在静默安装 Python 到 "+dir+"（可能需要 1-3 分钟）...")
 	args := []string{
 		"/quiet",
 		"InstallAllUsers=0",
@@ -230,6 +239,7 @@ func (r *PythonRuntime) EnsurePython() error {
 	if !r.IsPythonReady() {
 		return errors.New("Python 安装完成，但 python.exe 不可用")
 	}
+	r.log("Python安装", "Python 安装完成")
 	return nil
 }
 
@@ -401,40 +411,68 @@ func (r *PythonRuntime) downloadInstaller() (string, error) {
 	fileName := fmt.Sprintf("python-%s-amd64.exe", r.version)
 	dst := filepath.Join(cacheDir, fileName)
 	if st, err := os.Stat(dst); err == nil && st.Size() > 0 {
+		r.log("Python安装", fmt.Sprintf("复用已缓存的安装包: %s (%.1f MB)", dst, float64(st.Size())/1048576))
 		return dst, nil
 	}
 
+	// 国内镜像放前面：python.org 在中国大陆经常无法连通，
+	// 如果放第一个会让用户对着"检查 Python"屏幕等几分钟没有反馈。
 	urls := []string{
-		fmt.Sprintf("https://www.python.org/ftp/python/%s/%s", r.version, fileName),
 		fmt.Sprintf("https://mirrors.huaweicloud.com/python/%s/%s", r.version, fileName),
+		fmt.Sprintf("https://mirrors.aliyun.com/python-release/windows/%s", fileName),
+		fmt.Sprintf("https://www.python.org/ftp/python/%s/%s", r.version, fileName),
 	}
 	var lastErr error
-	for _, url := range urls {
-		if err := downloadFile(url, dst); err == nil {
+	for i, url := range urls {
+		r.log("Python安装", fmt.Sprintf("正在从源 %d/%d 下载: %s", i+1, len(urls), url))
+		if err := r.downloadFile(url, dst); err == nil {
 			return dst, nil
 		} else {
+			r.log("Python安装", fmt.Sprintf("源 %d/%d 下载失败: %s", i+1, len(urls), err.Error()))
 			lastErr = err
 		}
 	}
 	return "", lastErr
 }
 
-func downloadFile(url string, dst string) error {
-	client := http.Client{Timeout: 15 * time.Minute}
-	resp, err := client.Get(url)
+// installerHTTPClient 是下载安装包时用的 HTTP 客户端。
+// 连接 / TLS / Header 都用短超时，让不通的镜像能快速 fallback；
+// 总超时 5 分钟给慢网留余地（~30MB 的安装包在 100KB/s 下也够）。
+var installerHTTPClient = &http.Client{
+	Timeout: 5 * time.Minute,
+	Transport: &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+		IdleConnTimeout:       30 * time.Second,
+	},
+}
+
+func (r *PythonRuntime) downloadFile(url string, dst string) error {
+	resp, err := installerHTTPClient.Get(url)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("download %s failed: %s", url, resp.Status)
+		return fmt.Errorf("HTTP %s", resp.Status)
 	}
 	tmp := dst + ".tmp"
 	out, err := os.Create(tmp)
 	if err != nil {
 		return err
 	}
-	if _, err = io.Copy(out, resp.Body); err != nil {
+	progress := &downloadProgress{
+		total:   resp.ContentLength,
+		logf:    r.logf,
+		scope:   "Python安装",
+		started: time.Now(),
+		lastLog: time.Now(),
+	}
+	if _, err = io.Copy(io.MultiWriter(out, progress), resp.Body); err != nil {
 		out.Close()
 		os.Remove(tmp)
 		return err
@@ -443,7 +481,40 @@ func downloadFile(url string, dst string) error {
 		os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, dst)
+	if err := os.Rename(tmp, dst); err != nil {
+		return err
+	}
+	r.log("Python安装", fmt.Sprintf("下载完成: %.1f MB，用时 %s", float64(progress.written)/1048576, time.Since(progress.started).Round(time.Second)))
+	return nil
+}
+
+// downloadProgress 是个 io.Writer，每隔几秒往日志写一行下载进度。
+type downloadProgress struct {
+	written int64
+	total   int64
+	logf    func(scope, line string)
+	scope   string
+	started time.Time
+	lastLog time.Time
+}
+
+func (p *downloadProgress) Write(b []byte) (int, error) {
+	n := len(b)
+	p.written += int64(n)
+	if p.logf != nil && time.Since(p.lastLog) >= 2*time.Second {
+		elapsed := time.Since(p.started).Seconds()
+		speed := float64(p.written) / 1048576 / max(elapsed, 0.001)
+		if p.total > 0 {
+			pct := float64(p.written) * 100 / float64(p.total)
+			p.logf(p.scope, fmt.Sprintf("已下载 %.1f / %.1f MB (%.0f%%) - %.2f MB/s",
+				float64(p.written)/1048576, float64(p.total)/1048576, pct, speed))
+		} else {
+			p.logf(p.scope, fmt.Sprintf("已下载 %.1f MB - %.2f MB/s",
+				float64(p.written)/1048576, speed))
+		}
+		p.lastLog = time.Now()
+	}
+	return n, nil
 }
 
 func (r *PythonRuntime) run(scope string, name string, args ...string) (string, error) {

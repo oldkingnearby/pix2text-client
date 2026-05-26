@@ -242,7 +242,11 @@ func (s *ClientService) ClearLogs() []CommandLog {
 }
 
 func (s *ClientService) EnsureRuntime() (RuntimeStatus, error) {
-	s.emit("运行环境", "running", "正在检查 Python...")
+	if s.runtime.IsPythonReady() {
+		s.emit("运行环境", "running", "已检测到 Python，继续校验 pip / Pix2Text...")
+	} else {
+		s.emit("运行环境", "running", "未检测到 Python，正在下载并安装 Python（首次较慢，详见命令日志）...")
+	}
 	if err := s.runtime.EnsurePython(); err != nil {
 		s.setError(err)
 		s.emit("运行环境", "error", err.Error())
@@ -254,7 +258,7 @@ func (s *ClientService) EnsureRuntime() (RuntimeStatus, error) {
 		s.emit("运行环境", "error", err.Error())
 		return s.GetStatus(), err
 	}
-	s.emit("运行环境", "running", "正在检查 Pix2Text...")
+	s.emit("运行环境", "running", "正在校验 / 安装 Pix2Text 及依赖...")
 	if err := s.runtime.EnsurePix2Text(); err != nil {
 		s.setError(err)
 		s.emit("运行环境", "error", err.Error())
