@@ -12,6 +12,7 @@ import type * as main$0 from "../../../../../pix2textclient/models.js";
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "batch:update": main$0.BatchStatus;
             "log:entry": main$0.CommandLog;
             "ocr:result": main$0.OCRResult;
             "task:update": main$0.TaskUpdate;

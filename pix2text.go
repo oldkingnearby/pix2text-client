@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,6 +27,9 @@ type Pix2TextRunner struct {
 	status  string
 	logf    func(scope, line string)
 }
+
+var ocrHTTPClient = &http.Client{Timeout: 5 * time.Minute}
+var readyHTTPClient = &http.Client{Timeout: 800 * time.Millisecond}
 
 type liveLogBuffer struct {
 	mu    sync.Mutex
@@ -114,7 +118,7 @@ func (p *Pix2TextRunner) Start(preferredPort int) error {
 				p.status = "Running"
 				p.mu.Unlock()
 				go func() {
-					_ = <-done
+					<-done
 					p.setStopped()
 				}()
 				return nil
@@ -234,7 +238,7 @@ func (p *Pix2TextRunner) RecognizeImage(imagePath string) (raw string, text stri
 		return "", "", err
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-	resp, err := (&http.Client{Timeout: 5 * time.Minute}).Do(req)
+	resp, err := ocrHTTPClient.Do(req)
 	if err != nil {
 		return "", "", err
 	}
@@ -251,6 +255,11 @@ func (p *Pix2TextRunner) RecognizeImage(imagePath string) (raw string, text stri
 }
 
 func (p *Pix2TextRunner) ConvertPDF(pdfPath string, outputRoot string, languages string) (ConvertResult, error) {
+	return p.ConvertPDFContext(context.Background(), pdfPath, outputRoot, languages)
+}
+
+// ConvertPDFContext 与 ConvertPDF 行为一致，但在 ctx 取消时会立刻杀掉 pix2text 子进程。
+func (p *Pix2TextRunner) ConvertPDFContext(ctx context.Context, pdfPath string, outputRoot string, languages string) (ConvertResult, error) {
 	if err := p.runtime.EnsurePix2Text(); err != nil {
 		return ConvertResult{}, err
 	}
@@ -275,7 +284,7 @@ func (p *Pix2TextRunner) ConvertPDF(pdfPath string, outputRoot string, languages
 	}
 
 	args := []string{"-m", "pix2text.cli", "predict", "-l", normalizeLanguages(languages), "--file-type", "pdf", "-i", absPDF, "-o", outDir, "--log-level", "INFO"}
-	logText, err := runCommandWithLog("PDF转换", p.logf, appDataDir(), py, args...)
+	logText, err := runCommandWithLogContext(ctx, "PDF转换", p.logf, appDataDir(), py, args...)
 	md := filepath.Join(outDir, "output.md")
 	if _, statErr := os.Stat(md); statErr == nil {
 		named := filepath.Join(outDir, base+".md")
@@ -316,8 +325,7 @@ func (p *Pix2TextRunner) setStopped() {
 }
 
 func (p *Pix2TextRunner) isReady(port int) bool {
-	client := http.Client{Timeout: 800 * time.Millisecond}
-	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d", port))
+	resp, err := readyHTTPClient.Get(fmt.Sprintf("http://127.0.0.1:%d", port))
 	if err != nil {
 		return false
 	}

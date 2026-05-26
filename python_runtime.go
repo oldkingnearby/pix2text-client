@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -45,10 +47,34 @@ var pix2textDependencyOwners = map[string]bool{
 type PythonRuntime struct {
 	version string
 	logf    func(scope, line string)
+
+	// 模块/解释器探测结果缓存：每次成功后短期内复用，避免 GetStatus 触发大量子进程。
+	cacheMu         sync.Mutex
+	pythonReady     atomic.Bool
+	pythonCheckedAt time.Time
+	pipReady        atomic.Bool
+	pipCheckedAt    time.Time
+	p2tReady        atomic.Bool
+	p2tCheckedAt    time.Time
 }
+
+// readyCacheTTL 是探测结果的复用窗口；超过这个时间就重新探测一次。
+const readyCacheTTL = 30 * time.Second
 
 func NewPythonRuntime(version string) *PythonRuntime {
 	return &PythonRuntime{version: version}
+}
+
+// invalidateReadyCache 在安装/修复后清空缓存，强制下一次状态查询重新探测。
+func (r *PythonRuntime) invalidateReadyCache() {
+	r.cacheMu.Lock()
+	r.pythonCheckedAt = time.Time{}
+	r.pipCheckedAt = time.Time{}
+	r.p2tCheckedAt = time.Time{}
+	r.pythonReady.Store(false)
+	r.pipReady.Store(false)
+	r.p2tReady.Store(false)
+	r.cacheMu.Unlock()
 }
 
 func (r *PythonRuntime) SetLogger(logf func(scope, line string)) {
@@ -80,6 +106,22 @@ func (r *PythonRuntime) P2TPath() (string, error) {
 }
 
 func (r *PythonRuntime) IsPythonReady() bool {
+	r.cacheMu.Lock()
+	if r.pythonReady.Load() && time.Since(r.pythonCheckedAt) < readyCacheTTL {
+		r.cacheMu.Unlock()
+		return true
+	}
+	r.cacheMu.Unlock()
+
+	ok := r.checkPython()
+	r.cacheMu.Lock()
+	r.pythonReady.Store(ok)
+	r.pythonCheckedAt = time.Now()
+	r.cacheMu.Unlock()
+	return ok
+}
+
+func (r *PythonRuntime) checkPython() bool {
 	py, err := r.PythonPath()
 	if err != nil {
 		return false
@@ -95,15 +137,46 @@ func (r *PythonRuntime) IsPythonReady() bool {
 }
 
 func (r *PythonRuntime) IsPipReady() bool {
+	r.cacheMu.Lock()
+	if r.pipReady.Load() && time.Since(r.pipCheckedAt) < readyCacheTTL {
+		r.cacheMu.Unlock()
+		return true
+	}
+	r.cacheMu.Unlock()
+
+	ok := r.checkPip()
+	r.cacheMu.Lock()
+	r.pipReady.Store(ok)
+	r.pipCheckedAt = time.Now()
+	r.cacheMu.Unlock()
+	return ok
+}
+
+func (r *PythonRuntime) checkPip() bool {
 	py, err := r.PythonPath()
 	if err != nil {
 		return false
 	}
-	cmd := hiddenCommand(py, "-m", "pip", "--version")
-	return cmd.Run() == nil
+	return hiddenCommand(py, "-m", "pip", "--version").Run() == nil
 }
 
 func (r *PythonRuntime) IsPix2TextReadyQuick() bool {
+	r.cacheMu.Lock()
+	if r.p2tReady.Load() && time.Since(r.p2tCheckedAt) < readyCacheTTL {
+		r.cacheMu.Unlock()
+		return true
+	}
+	r.cacheMu.Unlock()
+
+	ok := r.checkPix2TextModules()
+	r.cacheMu.Lock()
+	r.p2tReady.Store(ok)
+	r.p2tCheckedAt = time.Now()
+	r.cacheMu.Unlock()
+	return ok
+}
+
+func (r *PythonRuntime) checkPix2TextModules() bool {
 	for _, module := range []string{"pix2text", "PIL", "anyio", "fastapi", "multipart", "starlette", "uvicorn"} {
 		if !r.IsModuleInstalled(module) {
 			return false
@@ -153,6 +226,7 @@ func (r *PythonRuntime) EnsurePython() error {
 		return fmt.Errorf("Python 安装失败: %w\n%s", err, out)
 	}
 
+	r.invalidateReadyCache()
 	if !r.IsPythonReady() {
 		return errors.New("Python 安装完成，但 python.exe 不可用")
 	}
@@ -175,6 +249,7 @@ func (r *PythonRuntime) EnsurePip() error {
 	if out, err := r.run("pip", py, "-m", "ensurepip", "--upgrade"); err != nil {
 		return fmt.Errorf("pip 初始化失败: %w\n%s", err, out)
 	}
+	r.invalidateReadyCache()
 	if r.IsPipReady() {
 		return nil
 	}
@@ -210,6 +285,10 @@ func (r *PythonRuntime) EnsurePix2Text() error {
 			r.logf("依赖修复", "依赖检查未完全通过: "+err.Error())
 		}
 		if err := r.ValidatePix2Text(); err == nil {
+			r.cacheMu.Lock()
+			r.p2tReady.Store(true)
+			r.p2tCheckedAt = time.Now()
+			r.cacheMu.Unlock()
 			return nil
 		} else {
 			lastErr = err
@@ -286,6 +365,7 @@ func (r *PythonRuntime) InstallMissingModule(module string) error {
 	if out, err := r.run("依赖修复", py, "-m", "pip", "install", "--upgrade", pkg, "-i", pipIndexURL); err != nil {
 		return fmt.Errorf("安装缺失模块 %s 失败: %w\n%s", module, err, out)
 	}
+	r.invalidateReadyCache()
 	return nil
 }
 

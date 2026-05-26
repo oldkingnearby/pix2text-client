@@ -6,6 +6,171 @@
 // @ts-ignore: Unused imports
 import { Create as $Create } from "@wailsio/runtime";
 
+export class BatchItem {
+    /**
+     * Creates a new BatchItem instance.
+     * @param {Partial<BatchItem>} [$$source = {}] - The source object to create the BatchItem.
+     */
+    constructor($$source = {}) {
+        if (!("pdf" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["pdf"] = "";
+        }
+        if (!("name" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["name"] = "";
+        }
+        if (!("status" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["status"] = "";
+        }
+        if (!("outputDir" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["outputDir"] = "";
+        }
+        if (!("markdown" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["markdown"] = "";
+        }
+        if (!("error" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["error"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BatchItem instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {BatchItem}
+     */
+    static createFrom($$source = {}) {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new BatchItem(/** @type {Partial<BatchItem>} */($$parsedSource));
+    }
+}
+
+export class BatchStatus {
+    /**
+     * Creates a new BatchStatus instance.
+     * @param {Partial<BatchStatus>} [$$source = {}] - The source object to create the BatchStatus.
+     */
+    constructor($$source = {}) {
+        if (!("running" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["running"] = false;
+        }
+        if (!("canceled" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["canceled"] = false;
+        }
+        if (!("items" in $$source)) {
+            /**
+             * @member
+             * @type {BatchItem[]}
+             */
+            this["items"] = [];
+        }
+        if (!("current" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["current"] = 0;
+        }
+        if (!("total" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["total"] = 0;
+        }
+        if (!("done" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["done"] = 0;
+        }
+        if (!("failed" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["failed"] = 0;
+        }
+        if (!("skipped" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["skipped"] = 0;
+        }
+        if (!("languages" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["languages"] = "";
+        }
+        if (!("outputRoot" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["outputRoot"] = "";
+        }
+        if (!("message" in $$source)) {
+            /**
+             * @member
+             * @type {string}
+             */
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new BatchStatus instance from a string or object.
+     * @param {any} [$$source = {}]
+     * @returns {BatchStatus}
+     */
+    static createFrom($$source = {}) {
+        const $$createField2_0 = $$createType1;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("items" in $$parsedSource) {
+            $$parsedSource["items"] = $$createField2_0($$parsedSource["items"]);
+        }
+        return new BatchStatus(/** @type {Partial<BatchStatus>} */($$parsedSource));
+    }
+}
+
 export class CommandLog {
     /**
      * Creates a new CommandLog instance.
@@ -243,19 +408,12 @@ export class RuntimeStatus {
              */
             this["clipboardImageOK"] = false;
         }
-        if (!("updateIpnsPath" in $$source)) {
+        if (!("updateBaseUrl" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["updateIpnsPath"] = "";
-        }
-        if (!("updateManifestUrl" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["updateManifestUrl"] = "";
+            this["updateBaseUrl"] = "";
         }
 
         Object.assign(this, $$source);
@@ -334,54 +492,19 @@ export class UpdateInfo {
              */
             this["latestVersion"] = "";
         }
-        if (!("ipnsPath" in $$source)) {
+        if (!("baseUrl" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["ipnsPath"] = "";
+            this["baseUrl"] = "";
         }
-        if (!("manifestUrl" in $$source)) {
+        if (!("versionUrl" in $$source)) {
             /**
              * @member
              * @type {string}
              */
-            this["manifestUrl"] = "";
-        }
-        if (!("releaseUrl" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["releaseUrl"] = "";
-        }
-        if (!("downloadUrl" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["downloadUrl"] = "";
-        }
-        if (!("sha256" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["sha256"] = "";
-        }
-        if (!("notes" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["notes"] = "";
-        }
-        if (!("publishedAt" in $$source)) {
-            /**
-             * @member
-             * @type {string}
-             */
-            this["publishedAt"] = "";
+            this["versionUrl"] = "";
         }
         if (!("updateAvailable" in $$source)) {
             /**
@@ -411,3 +534,7 @@ export class UpdateInfo {
         return new UpdateInfo(/** @type {Partial<UpdateInfo>} */($$parsedSource));
     }
 }
+
+// Private type creation functions
+const $$createType0 = BatchItem.createFrom;
+const $$createType1 = $Create.Array($$createType0);

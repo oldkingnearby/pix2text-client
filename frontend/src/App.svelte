@@ -16,17 +16,14 @@ let status = $state({
   runtimeRoot: "",
   lastError: "",
   clipboardImageOK: false,
-  updateIpnsPath: "",
-  updateManifestUrl: "",
+  updateBaseUrl: "",
 });
 let task = $state({kind: "就绪", status: "ready", message: "可以开始使用"});
 let update = $state({
   currentVersion: "",
   latestVersion: "",
-  ipnsPath: "",
-  manifestUrl: "",
-  releaseUrl: "",
-  downloadUrl: "",
+  baseUrl: "",
+  versionUrl: "",
   updateAvailable: false,
   error: "",
 });
@@ -39,7 +36,38 @@ let busy = $state("");
 let lastError = $state("");
 let logs = $state([]);
 let logBox = $state(null);
-const isLogWindow = new URLSearchParams(window.location.search).get("view") === "logs";
+let modalLogBox = $state(null);
+const viewParam = new URLSearchParams(window.location.search).get("view") || "main";
+const isLogWindow = viewParam === "logs";
+const isBatchWindow = viewParam === "batch";
+
+let batch = $state({
+  running: false,
+  canceled: false,
+  items: [],
+  current: 0,
+  total: 0,
+  done: 0,
+  failed: 0,
+  skipped: 0,
+  languages: "en,ch_sim",
+  outputRoot: "",
+  message: "",
+});
+let batchOutputRoot = $state("");
+let batchLanguage = $state("en,ch_sim");
+let batchSelected = $state([]);
+let batchListBox = $state(null);
+
+const longRunningBusy = () => busy === "pdf" || busy === "runtime";
+const busyTitle = () => {
+  switch (busy) {
+    case "pdf": return "正在转换 PDF";
+    case "runtime": return "正在准备运行环境";
+    default: return "正在处理";
+  }
+};
+const recentLogs = () => logs.slice(-12);
 
 const runtimeReady = () => status.pythonReady && status.pipReady && status.pix2textReady;
 const statusClass = (ready) => ready ? "ok" : "warn";
@@ -70,6 +98,16 @@ onMount(() => {
       logs = [...logs, event.data].slice(-300);
     }
   });
+  Events.On("batch:update", (event) => {
+    if (event.data) {
+      batch = event.data;
+    }
+  });
+  if (isBatchWindow) {
+    ClientService.GetBatchStatus().then((state) => {
+      if (state) batch = state;
+    }).catch(() => {});
+  }
 });
 
 $effect(() => {
@@ -77,6 +115,23 @@ $effect(() => {
   if (isLogWindow && logBox) {
     tick().then(() => {
       logBox.scrollTop = logBox.scrollHeight;
+    });
+  }
+  if (modalLogBox) {
+    tick().then(() => {
+      if (modalLogBox) modalLogBox.scrollTop = modalLogBox.scrollHeight;
+    });
+  }
+});
+
+$effect(() => {
+  batch.current;
+  if (isBatchWindow && batchListBox) {
+    tick().then(() => {
+      const running = batchListBox.querySelector(".batch-row.running");
+      if (running && typeof running.scrollIntoView === "function") {
+        running.scrollIntoView({block: "nearest"});
+      }
     });
   }
 });
@@ -121,9 +176,77 @@ async function checkUpdate() {
   }
 }
 
-async function openUpdate() {
-  const url = update.releaseUrl || update.downloadUrl || status.updateManifestUrl;
-  await runAction("openUpdate", () => ClientService.OpenUpdateURL(url));
+async function openLogWindow() {
+  try {
+    await ClientService.OpenLogWindow();
+  } catch {}
+}
+
+async function openBatchWindow() {
+  try {
+    await ClientService.OpenBatchWindow();
+  } catch {}
+}
+
+async function batchPickPDFs() {
+  try {
+    const selected = await ClientService.PickPDFs();
+    if (selected && selected.length) {
+      const map = new Map();
+      for (const p of batchSelected) map.set(p, true);
+      for (const p of selected) map.set(p, true);
+      batchSelected = Array.from(map.keys());
+    }
+  } catch (error) {
+    lastError = messageFrom(error);
+  }
+}
+
+async function batchPickOutput() {
+  try {
+    const selected = await ClientService.PickOutputFolder();
+    if (selected) batchOutputRoot = selected;
+  } catch (error) {
+    lastError = messageFrom(error);
+  }
+}
+
+function batchRemove(index) {
+  batchSelected = batchSelected.filter((_, i) => i !== index);
+}
+
+function batchClear() {
+  batchSelected = [];
+}
+
+async function batchStart() {
+  if (!batchSelected.length || batch.running) return;
+  lastError = "";
+  try {
+    const state = await ClientService.StartBatchConvert(batchSelected, batchOutputRoot.trim(), batchLanguage);
+    if (state) batch = state;
+  } catch (error) {
+    lastError = messageFrom(error);
+  }
+}
+
+async function batchCancel() {
+  try {
+    const state = await ClientService.CancelBatch();
+    if (state) batch = state;
+  } catch {}
+}
+
+function batchStatusLabel(item) {
+  switch (item.status) {
+    case "pending": return "等待中";
+    case "running": return "转换中";
+    case "done": return "完成";
+    case "error": return "失败";
+    case "canceled": return "已中断";
+    case "skipped": return "已跳过";
+    default: return item.status;
+  }
 }
 
 async function recognizeClipboard() {
@@ -173,9 +296,24 @@ function formatLog(entry) {
 
 function messageFrom(error) {
   if (!error) return "";
-  if (typeof error === "string") return error;
+  if (typeof error === "string") return unwrapErrorString(error);
   const message = error.message || JSON.stringify(error);
-  return message === "{}" ? "" : message;
+  if (message === "{}") return "";
+  return unwrapErrorString(message);
+}
+
+function unwrapErrorString(str) {
+  if (typeof str !== "string") return String(str);
+  const trimmed = str.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && parsed.message) {
+        return parsed.message;
+      }
+    } catch {}
+  }
+  return str;
 }
 </script>
 
@@ -190,6 +328,109 @@ function messageFrom(error) {
         <button class="secondary" onclick={clearLogs} disabled={!logs.length}>清空</button>
       </div>
       <pre bind:this={logBox}>{logs.length ? logs.map(formatLog).join("\n") : "暂无命令输出"}</pre>
+    </section>
+  </main>
+{:else if isBatchWindow}
+  <main class="batch-app">
+    <section class="batch-shell">
+      <header class="batch-header">
+        <div>
+          <h1>批量 PDF 转 Markdown</h1>
+          <p>{batch.running
+            ? `正在处理第 ${batch.current + 1} / ${batch.total} 个`
+            : (batch.total ? `上次任务：成功 ${batch.done} / 失败 ${batch.failed} / 跳过 ${batch.skipped}` : "选择多个 PDF，一次性导出 Markdown")}</p>
+        </div>
+        <div class="batch-actions">
+          {#if batch.running}
+            <button class="secondary danger" onclick={batchCancel} disabled={batch.canceled}>
+              {batch.canceled ? "正在中断..." : "中断任务"}
+            </button>
+          {:else}
+            <button class="primary" onclick={batchStart} disabled={!batchSelected.length}>开始批量转换</button>
+          {/if}
+          <button class="secondary" onclick={openLogWindow}>命令日志</button>
+        </div>
+      </header>
+
+      <section class="batch-fields">
+        <label>
+          <span>PDF 文件（{batchSelected.length} 个）</span>
+          <div class="field-row">
+            <button onclick={batchPickPDFs} disabled={batch.running}>添加 PDF</button>
+            <button class="secondary" onclick={batchClear} disabled={batch.running || !batchSelected.length}>清空列表</button>
+          </div>
+        </label>
+        <label>
+          <span>输出目录</span>
+          <div class="field-row">
+            <input bind:value={batchOutputRoot} placeholder="留空则各自输出到原 PDF 所在目录" disabled={batch.running} />
+            <button onclick={batchPickOutput} disabled={batch.running}>选择</button>
+            <button class="secondary" onclick={() => batchOutputRoot = ""} disabled={batch.running || !batchOutputRoot}>清空</button>
+          </div>
+        </label>
+        <label>
+          <span>语言</span>
+          <select bind:value={batchLanguage} disabled={batch.running}>
+            <option value="en,ch_sim">中英文</option>
+            <option value="en">英文</option>
+            <option value="ch_sim">中文</option>
+          </select>
+        </label>
+      </section>
+
+      {#if batch.running || batch.total > 0}
+        <section class="batch-progress">
+          <div class="progress-bar">
+            <div class="progress-fill" style="width: {batch.total ? Math.min(100, ((batch.done + batch.failed + batch.skipped) / batch.total) * 100) : 0}%"></div>
+          </div>
+          <p>{batch.message || "—"}</p>
+        </section>
+      {/if}
+
+      <section class="batch-list-shell">
+        <div class="batch-list-head">
+          <span>待处理 / 已完成</span>
+          <span>状态</span>
+        </div>
+        <div class="batch-list" bind:this={batchListBox}>
+          {#if batch.running || batch.total > 0}
+            {#each batch.items as item, i (item.pdf + i)}
+              <div class={`batch-row ${item.status}`}>
+                <div class="batch-row-main">
+                  <strong title={item.pdf}>{item.name || item.pdf}</strong>
+                  {#if item.markdown}
+                    <span class="batch-row-out" title={item.markdown}>{item.markdown}</span>
+                  {:else if item.outputDir}
+                    <span class="batch-row-out" title={item.outputDir}>{item.outputDir}</span>
+                  {:else}
+                    <span class="batch-row-out muted" title={item.pdf}>{item.pdf}</span>
+                  {/if}
+                  {#if item.error}
+                    <span class="batch-row-error">{item.error}</span>
+                  {/if}
+                </div>
+                <span class={`batch-badge ${item.status}`}>{batchStatusLabel(item)}</span>
+              </div>
+            {/each}
+          {:else if batchSelected.length}
+            {#each batchSelected as pdf, i (pdf + i)}
+              <div class="batch-row pending">
+                <div class="batch-row-main">
+                  <strong title={pdf}>{pdf.replace(/^.*[\\/]/, "")}</strong>
+                  <span class="batch-row-out muted" title={pdf}>{pdf}</span>
+                </div>
+                <button class="batch-remove" onclick={() => batchRemove(i)} title="移除">×</button>
+              </div>
+            {/each}
+          {:else}
+            <div class="batch-empty">点击「添加 PDF」选择要转换的文件</div>
+          {/if}
+        </div>
+      </section>
+
+      {#if lastError}
+        <section class="error-box batch-error">{lastError}</section>
+      {/if}
     </section>
   </main>
 {:else}
@@ -214,8 +455,10 @@ function messageFrom(error) {
     </button>
     <button onclick={startServer} disabled={!!busy}>{busy === "server" ? "正在启动..." : "启动识别服务"}</button>
     <button onclick={checkUpdate} disabled={!!busy}>{busy === "update" ? "正在检查..." : "检查更新"}</button>
+    <button class="secondary" onclick={openBatchWindow}>批量转换</button>
+    <button class="secondary" onclick={openLogWindow}>命令日志</button>
     {#if update.updateAvailable}
-      <button class="secondary" onclick={openUpdate} disabled={!!busy}>{busy === "openUpdate" ? "正在打开..." : "打开下载页"}</button>
+      <span class="update-tip">发现新版本 {update.latestVersion}，点击系统弹窗确认更新</span>
     {/if}
     <button class="primary" onclick={recognizeClipboard} disabled={!!busy}>
       {busy === "ocr" ? "正在识别..." : "识别剪贴板图片"}
@@ -318,6 +561,24 @@ function messageFrom(error) {
     <span>运行环境</span>
     <strong>{status.runtimeRoot || status.pythonPath}</strong>
   </section>
+
+  {#if longRunningBusy()}
+    <div class="modal-overlay" role="dialog" aria-modal="true">
+      <div class="modal-card">
+        <div class="modal-head">
+          <span class="spinner"></span>
+          <div>
+            <h3>{busyTitle()}</h3>
+            <p>{task.message || "请稍候..."}</p>
+          </div>
+        </div>
+        <pre class="modal-log" bind:this={modalLogBox}>{recentLogs().map(formatLog).join("\n") || "等待输出..."}</pre>
+        <div class="modal-actions">
+          <button class="secondary" onclick={openLogWindow}>打开完整日志窗口</button>
+        </div>
+      </div>
+    </div>
+  {/if}
 </main>
 {/if}
 
@@ -478,6 +739,379 @@ function messageFrom(error) {
 
   .actions .primary {
     min-width: 148px;
+  }
+
+  .update-tip {
+    color: #94620d;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 0 8px;
+    line-height: 38px;
+    word-break: keep-all;
+  }
+
+  .modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 36, 0.45);
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    z-index: 50;
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+  }
+
+  .modal-card {
+    width: min(640px, 100%);
+    max-height: min(560px, 90vh);
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 14px;
+    padding: 20px 22px;
+    border-radius: 12px;
+    background: #ffffff;
+    box-shadow: 0 24px 60px rgba(15, 23, 36, 0.32);
+  }
+
+  .modal-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .modal-head h3 {
+    margin: 0;
+    font-size: 18px;
+    line-height: 24px;
+    color: #1c2a3a;
+  }
+
+  .modal-head p {
+    margin: 4px 0 0;
+    color: #5a6b80;
+    font-size: 13px;
+    line-height: 20px;
+    word-break: break-word;
+  }
+
+  .spinner {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 3px solid #d8e0eb;
+    border-top-color: #1976a3;
+    animation: spin 0.9s linear infinite;
+    flex-shrink: 0;
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+
+  .modal-log {
+    margin: 0;
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: #111a26;
+    color: #dbe8ff;
+    font: 12px/19px Consolas, "Cascadia Mono", "Microsoft YaHei UI", monospace;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    text-align: left;
+    user-select: text;
+    -webkit-user-select: text;
+  }
+
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+
+  .batch-app {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    padding: 0;
+    background: #f4f7fb;
+  }
+
+  .batch-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    height: 100%;
+    padding: 18px 22px;
+    background: #ffffff;
+    overflow: hidden;
+  }
+
+  .batch-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+
+  .batch-header > div:first-child {
+    flex: 1 1 320px;
+    min-width: 0;
+  }
+
+  .batch-header h1 {
+    margin: 0;
+    font-size: 22px;
+    line-height: 30px;
+  }
+
+  .batch-header p {
+    margin: 4px 0 0;
+    color: #5a6b80;
+    font-size: 13px;
+    line-height: 20px;
+  }
+
+  .batch-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .batch-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+    align-items: end;
+    flex-shrink: 0;
+  }
+
+  .batch-fields label {
+    display: grid;
+    gap: 7px;
+    padding: 0;
+    min-width: 0;
+  }
+
+  .batch-fields .field-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .batch-fields .field-row input {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+
+  .batch-fields .field-row button {
+    flex: 0 0 auto;
+    min-width: 78px;
+  }
+
+  .batch-progress {
+    display: grid;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .progress-bar {
+    height: 8px;
+    border-radius: 4px;
+    background: #e3e9f2;
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #1976a3, #2a96c8);
+    transition: width 200ms ease;
+  }
+
+  .batch-progress p {
+    margin: 0;
+    color: #27364a;
+    font-size: 13px;
+    line-height: 20px;
+    word-break: break-word;
+  }
+
+  .batch-list-shell {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 200px;
+    flex: 1 1 auto;
+    border: 1px solid #d8e0eb;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  .batch-list-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 14px;
+    background: #f7f9fc;
+    border-bottom: 1px solid #e3e9f2;
+    color: #66758a;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .batch-list {
+    min-height: 0;
+    overflow: auto;
+    background: #ffffff;
+  }
+
+  .batch-empty {
+    padding: 32px 16px;
+    color: #7a8ba2;
+    text-align: center;
+    font-size: 13px;
+  }
+
+  .batch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid #eef2f8;
+  }
+
+  .batch-row:last-child {
+    border-bottom: 0;
+  }
+
+  .batch-row.running {
+    background: #f0f9fd;
+  }
+
+  .batch-row.done {
+    background: #f4faf6;
+  }
+
+  .batch-row.error {
+    background: #fff5f5;
+  }
+
+  .batch-row.canceled,
+  .batch-row.skipped {
+    background: #fafbfd;
+    color: #7a8ba2;
+  }
+
+  .batch-row-main {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .batch-row-main strong {
+    color: #24344a;
+    font-size: 13px;
+    line-height: 20px;
+    word-break: break-all;
+  }
+
+  .batch-row-out {
+    color: #5a6b80;
+    font-size: 12px;
+    line-height: 18px;
+    word-break: break-all;
+  }
+
+  .batch-row-out.muted {
+    color: #97a4b7;
+  }
+
+  .batch-row-error {
+    color: #9e2424;
+    font-size: 12px;
+    line-height: 18px;
+    word-break: break-word;
+  }
+
+  .batch-badge {
+    flex-shrink: 0;
+    min-width: 58px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid #d8e0eb;
+    background: #ffffff;
+    color: #526176;
+    font-size: 12px;
+    font-weight: 700;
+    text-align: center;
+  }
+
+  .batch-badge.running {
+    border-color: #90cbe4;
+    background: #e6f4fb;
+    color: #155f82;
+  }
+
+  .batch-badge.done {
+    border-color: #a9e3d0;
+    background: #eafaf4;
+    color: #0b6b52;
+  }
+
+  .batch-badge.error {
+    border-color: #efb2b2;
+    background: #fff0f0;
+    color: #9e2424;
+  }
+
+  .batch-badge.canceled,
+  .batch-badge.skipped {
+    color: #7a8ba2;
+  }
+
+  .batch-remove {
+    flex-shrink: 0;
+    min-width: 28px;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid #d8e0eb;
+    background: #ffffff;
+    color: #7a8ba2;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .batch-remove:hover {
+    border-color: #efb2b2;
+    background: #fff0f0;
+    color: #9e2424;
+  }
+
+  .danger {
+    color: #9e2424;
+    border-color: #efb2b2;
+    background: #fff5f5;
+  }
+
+  .danger:hover:not(:disabled) {
+    border-color: #d97474;
+    background: #ffebeb;
+  }
+
+  .batch-error {
+    margin: 0;
+    flex-shrink: 0;
+    word-break: break-word;
   }
 
   button {

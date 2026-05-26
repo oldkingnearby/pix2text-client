@@ -8,6 +8,8 @@ export {
 };
 
 export {
+    BatchItem,
+    BatchStatus,
     CommandLog,
     ConvertResult,
     OCRResult,

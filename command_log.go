@@ -3,11 +3,14 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 func quoteCommand(name string, args []string) string {
@@ -33,11 +36,15 @@ func splitLogLines(text string) []string {
 }
 
 func runCommandWithLog(scope string, logf func(scope, line string), dir string, name string, args ...string) (string, error) {
+	return runCommandWithLogContext(context.Background(), scope, logf, dir, name, args...)
+}
+
+func runCommandWithLogContext(ctx context.Context, scope string, logf func(scope, line string), dir string, name string, args ...string) (string, error) {
 	if logf != nil {
 		logf(scope, "> "+quoteCommand(name, args))
 	}
 
-	cmd := hiddenCommand(name, args...)
+	cmd := hiddenCommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "PYTHONUTF8=1", "PYTHONIOENCODING=utf-8")
 
@@ -89,4 +96,10 @@ func runCommandWithLog(scope string, logf func(scope, line string), dir string, 
 		logf(scope, "退出错误: "+err.Error())
 	}
 	return buf.String(), err
+}
+
+func hiddenCommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	return cmd
 }

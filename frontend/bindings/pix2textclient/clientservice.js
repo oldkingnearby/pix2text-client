@@ -11,11 +11,21 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as $models from "./models.js";
 
 /**
+ * CancelBatch 中断正在运行的批量任务。已经完成的条目不受影响。
+ * @returns {$CancellablePromise<$models.BatchStatus>}
+ */
+export function CancelBatch() {
+    return $Call.ByID(1216799168).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * @returns {$CancellablePromise<$models.UpdateInfo>}
  */
 export function CheckForUpdate() {
     return $Call.ByID(2910584920).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType0($result);
+        return $$createType1($result);
     }));
 }
 
@@ -24,7 +34,7 @@ export function CheckForUpdate() {
  */
 export function ClearLogs() {
     return $Call.ByID(3963926032).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType2($result);
+        return $$createType3($result);
     }));
 }
 
@@ -36,7 +46,7 @@ export function ClearLogs() {
  */
 export function ConvertPDF(pdfPath, outputRoot, languages) {
     return $Call.ByID(2625402177, pdfPath, outputRoot, languages).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType3($result);
+        return $$createType4($result);
     }));
 }
 
@@ -45,7 +55,17 @@ export function ConvertPDF(pdfPath, outputRoot, languages) {
  */
 export function EnsureRuntime() {
     return $Call.ByID(4044413320).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType5($result);
+    }));
+}
+
+/**
+ * GetBatchStatus 返回当前批量任务的快照，供前端打开窗口时初始化状态。
+ * @returns {$CancellablePromise<$models.BatchStatus>}
+ */
+export function GetBatchStatus() {
+    return $Call.ByID(3209564140).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
     }));
 }
 
@@ -54,7 +74,7 @@ export function EnsureRuntime() {
  */
 export function GetLogs() {
     return $Call.ByID(2379794173).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType2($result);
+        return $$createType3($result);
     }));
 }
 
@@ -63,16 +83,32 @@ export function GetLogs() {
  */
 export function GetStatus() {
     return $Call.ByID(2854387736).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType5($result);
     }));
 }
 
 /**
- * @param {string} url
+ * OpenBatchWindow 让前端可以直接拉起批量转换窗口。
  * @returns {$CancellablePromise<void>}
  */
-export function OpenUpdateURL(url) {
-    return $Call.ByID(1985933804, url);
+export function OpenBatchWindow() {
+    return $Call.ByID(1902967090);
+}
+
+/**
+ * OpenLogWindow 让前端可以直接拉起命令日志窗口。
+ * @returns {$CancellablePromise<void>}
+ */
+export function OpenLogWindow() {
+    return $Call.ByID(2287283284);
+}
+
+/**
+ * PerformUpdate 下载最新安装包并通过延时脚本静默运行，然后退出当前应用。
+ * @returns {$CancellablePromise<void>}
+ */
+export function PerformUpdate() {
+    return $Call.ByID(2718286514);
 }
 
 /**
@@ -90,11 +126,21 @@ export function PickPDF() {
 }
 
 /**
+ * PickPDFs 弹出多选对话框，让用户一次性挑多个 PDF。
+ * @returns {$CancellablePromise<string[]>}
+ */
+export function PickPDFs() {
+    return $Call.ByID(2325236184).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType6($result);
+    }));
+}
+
+/**
  * @returns {$CancellablePromise<$models.OCRResult>}
  */
 export function RecognizeClipboardImage() {
     return $Call.ByID(3861025557).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType5($result);
+        return $$createType7($result);
     }));
 }
 
@@ -106,11 +152,24 @@ export function Shutdown() {
 }
 
 /**
+ * StartBatchConvert 启动一个批量转换任务。如果已有任务在运行则报错。
+ * @param {string[]} pdfs
+ * @param {string} outputRoot
+ * @param {string} languages
+ * @returns {$CancellablePromise<$models.BatchStatus>}
+ */
+export function StartBatchConvert(pdfs, outputRoot, languages) {
+    return $Call.ByID(2210531837, pdfs, outputRoot, languages).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType0($result);
+    }));
+}
+
+/**
  * @returns {$CancellablePromise<$models.RuntimeStatus>}
  */
 export function StartPix2Text() {
     return $Call.ByID(1521426848).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType5($result);
     }));
 }
 
@@ -119,14 +178,16 @@ export function StartPix2Text() {
  */
 export function StopPix2Text() {
     return $Call.ByID(4032057888).then(/** @type {($result: any) => any} */(($result) => {
-        return $$createType4($result);
+        return $$createType5($result);
     }));
 }
 
 // Private type creation functions
-const $$createType0 = $models.UpdateInfo.createFrom;
-const $$createType1 = $models.CommandLog.createFrom;
-const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = $models.ConvertResult.createFrom;
-const $$createType4 = $models.RuntimeStatus.createFrom;
-const $$createType5 = $models.OCRResult.createFrom;
+const $$createType0 = $models.BatchStatus.createFrom;
+const $$createType1 = $models.UpdateInfo.createFrom;
+const $$createType2 = $models.CommandLog.createFrom;
+const $$createType3 = $Create.Array($$createType2);
+const $$createType4 = $models.ConvertResult.createFrom;
+const $$createType5 = $models.RuntimeStatus.createFrom;
+const $$createType6 = $Create.Array($Create.Any);
+const $$createType7 = $models.OCRResult.createFrom;

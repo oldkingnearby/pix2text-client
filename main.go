@@ -18,6 +18,7 @@ func init() {
 	application.RegisterEvent[OCRResult]("ocr:result")
 	application.RegisterEvent[TaskUpdate]("task:update")
 	application.RegisterEvent[CommandLog]("log:entry")
+	application.RegisterEvent[BatchStatus]("batch:update")
 }
 
 func main() {
@@ -71,12 +72,34 @@ func main() {
 		logWindow.Hide()
 	})
 
+	batchWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:             "batch",
+		Title:            "Pix2Text 批量转换",
+		Width:            980,
+		Height:           640,
+		MinWidth:         780,
+		MinHeight:        480,
+		Hidden:           true,
+		BackgroundColour: application.NewRGB(18, 24, 34),
+		URL:              "/?view=batch",
+		Windows: application.WindowsWindow{
+			BackdropType: application.Mica,
+		},
+	})
+	batchWindow.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		event.Cancel()
+		batchWindow.Hide()
+	})
+
 	menu := application.NewMenu()
 	menu.Add("识别剪贴板图片").OnClick(func(*application.Context) {
 		go service.RecognizeClipboardImage()
 	})
 	menu.Add("显示主窗口").OnClick(func(*application.Context) {
 		window.Show().Focus()
+	})
+	menu.Add("打开批量转换").OnClick(func(*application.Context) {
+		batchWindow.Show().Focus()
 	})
 	menu.Add("打开命令日志").OnClick(func(*application.Context) {
 		logWindow.Show().Focus()
@@ -98,6 +121,8 @@ func main() {
 	tray.AttachWindow(window)
 
 	service.setMainWindow(window)
+	service.setLogWindow(logWindow)
+	service.setBatchWindow(batchWindow)
 
 	if err := app.Run(); err != nil {
 		log.Fatal(err)

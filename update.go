@@ -2,90 +2,74 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
-	"strconv"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 const (
-	AppVersion            = "0.1.0"
-	AutoUpdateIPNSPath    = "/ipns/pix2text-client.oldking.club"
-	AutoUpdateGateway     = "https://ipfs.io"
-	AutoUpdateManifestURL = AutoUpdateGateway + AutoUpdateIPNSPath + "/latest.json"
+	UpdateBaseURL   = "https://hk.oldking.club/ipns/pix2text-client.oldking.club"
+	UpdateInstaller = "pix2text-client-amd64-installer.exe"
 )
+
+// AppVersion 是应用版本号。发版前请同步更新 build/config.yml 中的 info.version。
+// 也可以在构建时通过 -ldflags "-X main.AppVersion=x.y.z" 覆盖。
+var AppVersion = "0.2.0"
+
+var updateClient = &http.Client{Timeout: 30 * time.Second}
 
 type UpdateInfo struct {
 	CurrentVersion  string `json:"currentVersion"`
 	LatestVersion   string `json:"latestVersion"`
-	IPNSPath        string `json:"ipnsPath"`
-	ManifestURL     string `json:"manifestUrl"`
-	ReleaseURL      string `json:"releaseUrl"`
-	DownloadURL     string `json:"downloadUrl"`
-	SHA256          string `json:"sha256"`
-	Notes           string `json:"notes"`
-	PublishedAt     string `json:"publishedAt"`
+	BaseURL         string `json:"baseUrl"`
+	VersionURL      string `json:"versionUrl"`
 	UpdateAvailable bool   `json:"updateAvailable"`
 	Error           string `json:"error"`
-}
-
-type updateManifest struct {
-	Version        string `json:"version"`
-	ReleaseURL     string `json:"release_url"`
-	ReleaseURLAlt  string `json:"releaseUrl"`
-	DownloadURL    string `json:"download_url"`
-	DownloadURLAlt string `json:"downloadUrl"`
-	SHA256         string `json:"sha256"`
-	Notes          string `json:"notes"`
-	PublishedAt    string `json:"published_at"`
-	PublishedAtAlt string `json:"publishedAt"`
 }
 
 func (s *ClientService) CheckForUpdate() (UpdateInfo, error) {
 	return s.checkForUpdate(false)
 }
 
-func (s *ClientService) OpenUpdateURL(url string) error {
-	if strings.TrimSpace(url) == "" {
-		url = AutoUpdateManifestURL
-	}
-	return application.Get().Browser.OpenURL(url)
-}
-
 func (s *ClientService) checkForUpdateOnStartup() {
-	time.Sleep(1500 * time.Millisecond)
+	time.Sleep(30 * time.Second)
 	_, _ = s.checkForUpdate(true)
 }
 
-func (s *ClientService) checkForUpdate(quiet bool) (UpdateInfo, error) {
+func (s *ClientService) checkForUpdate(silent bool) (UpdateInfo, error) {
+	versionURL := UpdateBaseURL + "/version.txt"
 	info := UpdateInfo{
 		CurrentVersion: AppVersion,
-		IPNSPath:       AutoUpdateIPNSPath,
-		ManifestURL:    AutoUpdateManifestURL,
+		BaseURL:        UpdateBaseURL,
+		VersionURL:     versionURL,
 	}
 
-	s.addLog("自动更新", "> GET "+AutoUpdateManifestURL)
+	s.addLog("自动更新", "> GET "+versionURL)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, AutoUpdateManifestURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, versionURL, nil)
 	if err != nil {
 		info.Error = err.Error()
 		return info, err
 	}
-	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "pix2text-client/"+AppVersion)
+	req.Header.Set("Cache-Control", "no-cache")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := updateClient.Do(req)
 	if err != nil {
 		info.Error = err.Error()
-		s.addLog("自动更新", err.Error())
-		if !quiet {
+		s.addLog("自动更新", "请求失败: "+err.Error())
+		if !silent {
 			s.emit("自动更新", "error", err.Error())
 		}
 		return info, err
@@ -93,104 +77,151 @@ func (s *ClientService) checkForUpdate(quiet bool) (UpdateInfo, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		err := fmt.Errorf("更新清单请求失败: HTTP %d", resp.StatusCode)
+		err := fmt.Errorf("更新版本请求失败: HTTP %d", resp.StatusCode)
 		info.Error = err.Error()
 		s.addLog("自动更新", err.Error())
-		if !quiet {
+		if !silent {
 			s.emit("自动更新", "error", err.Error())
 		}
 		return info, err
 	}
 
-	var manifest updateManifest
-	if err := json.NewDecoder(resp.Body).Decode(&manifest); err != nil {
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 256))
+	if err != nil {
 		info.Error = err.Error()
-		s.addLog("自动更新", "解析更新清单失败: "+err.Error())
-		if !quiet {
-			s.emit("自动更新", "error", info.Error)
+		s.addLog("自动更新", "读取版本号失败: "+err.Error())
+		if !silent {
+			s.emit("自动更新", "error", err.Error())
 		}
 		return info, err
 	}
 
-	info.LatestVersion = strings.TrimSpace(manifest.Version)
-	info.ReleaseURL = firstNonEmpty(manifest.ReleaseURL, manifest.ReleaseURLAlt)
-	info.DownloadURL = firstNonEmpty(manifest.DownloadURL, manifest.DownloadURLAlt)
-	info.SHA256 = strings.TrimSpace(manifest.SHA256)
-	info.Notes = strings.TrimSpace(manifest.Notes)
-	info.PublishedAt = firstNonEmpty(manifest.PublishedAt, manifest.PublishedAtAlt)
-	info.UpdateAvailable = versionGreater(info.LatestVersion, AppVersion)
-
+	info.LatestVersion = strings.TrimSpace(string(body))
 	if info.LatestVersion == "" {
-		err := fmt.Errorf("更新清单缺少 version 字段")
+		err := fmt.Errorf("远端 version.txt 为空")
 		info.Error = err.Error()
 		s.addLog("自动更新", err.Error())
-		if !quiet {
+		if !silent {
 			s.emit("自动更新", "error", err.Error())
 		}
 		return info, err
 	}
 
-	if info.UpdateAvailable {
-		message := fmt.Sprintf("发现新版本 %s，可从 Release 下载更新", info.LatestVersion)
-		s.addLog("自动更新", message)
-		s.emit("自动更新", "ready", message)
+	info.UpdateAvailable = info.LatestVersion != AppVersion
+	s.addLog("自动更新", fmt.Sprintf("远端版本 %s，当前 %s", info.LatestVersion, AppVersion))
+
+	if !info.UpdateAvailable {
+		message := fmt.Sprintf("当前已是最新版本 %s", AppVersion)
+		if !silent {
+			s.emit("自动更新", "ready", message)
+		}
 		return info, nil
 	}
 
-	message := fmt.Sprintf("当前已是最新版本 %s", AppVersion)
-	s.addLog("自动更新", message)
-	if !quiet {
-		s.emit("自动更新", "ready", message)
-	}
+	s.emit("自动更新", "ready", fmt.Sprintf("发现新版本 %s", info.LatestVersion))
+	go s.promptUpdate(info.LatestVersion)
 	return info, nil
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			return trimmed
+func (s *ClientService) promptUpdate(latestVersion string) {
+	app := application.Get()
+	if app == nil {
+		return
+	}
+
+	s.showMainWindow()
+
+	dialog := app.Dialog.Question().
+		SetTitle("发现新版本").
+		SetMessage(fmt.Sprintf("发现新版本 %s（当前 %s），是否立即下载并安装？", latestVersion, AppVersion))
+
+	yesBtn := dialog.AddButton("立即更新")
+	noBtn := dialog.AddButton("稍后")
+	dialog.SetDefaultButton(yesBtn)
+	dialog.SetCancelButton(noBtn)
+
+	var confirmed bool
+	yesBtn.OnClick(func() {
+		confirmed = true
+	})
+	dialog.Show()
+
+	if !confirmed {
+		return
+	}
+
+	if err := s.PerformUpdate(); err != nil {
+		s.addLog("自动更新", "更新失败: "+err.Error())
+		s.emit("自动更新", "error", err.Error())
+		if app := application.Get(); app != nil {
+			app.Dialog.Error().
+				SetTitle("更新失败").
+				SetMessage("更新失败: " + err.Error()).
+				Show()
 		}
 	}
-	return ""
 }
 
-func versionGreater(candidate, current string) bool {
-	candidateParts := parseVersion(candidate)
-	currentParts := parseVersion(current)
-	for i := 0; i < len(candidateParts) || i < len(currentParts); i++ {
-		candidatePart := versionPart(candidateParts, i)
-		currentPart := versionPart(currentParts, i)
-		if candidatePart > currentPart {
-			return true
-		}
-		if candidatePart < currentPart {
-			return false
-		}
-	}
-	return false
-}
+// PerformUpdate 下载最新安装包并通过延时脚本静默运行，然后退出当前应用。
+func (s *ClientService) PerformUpdate() error {
+	downloadURL := UpdateBaseURL + "/" + UpdateInstaller
+	s.addLog("自动更新", "> GET "+downloadURL)
+	s.emit("自动更新", "running", "正在下载安装包...")
 
-func parseVersion(version string) []int {
-	version = strings.TrimSpace(strings.TrimPrefix(version, "v"))
-	if cut := strings.IndexAny(version, "-+"); cut >= 0 {
-		version = version[:cut]
-	}
-	parts := strings.Split(version, ".")
-	out := make([]int, 0, len(parts))
-	for _, part := range parts {
-		value, err := strconv.Atoi(part)
-		if err != nil {
-			out = append(out, 0)
-			continue
-		}
-		out = append(out, value)
-	}
-	return out
-}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
 
-func versionPart(parts []int, index int) int {
-	if index >= len(parts) {
-		return 0
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
+	if err != nil {
+		return err
 	}
-	return parts[index]
+	req.Header.Set("User-Agent", "pix2text-client/"+AppVersion)
+
+	downloadClient := &http.Client{Timeout: 30 * time.Minute}
+	resp, err := downloadClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("下载安装包失败: HTTP %d", resp.StatusCode)
+	}
+
+	out, err := os.CreateTemp(os.TempDir(), "pix2text-update-*.exe")
+	if err != nil {
+		return err
+	}
+	tempPath := out.Name()
+	s.addLog("自动更新", "保存到 "+tempPath)
+	if _, err := io.Copy(out, resp.Body); err != nil {
+		out.Close()
+		os.Remove(tempPath)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tempPath)
+		return err
+	}
+
+	batPath := filepath.Join(os.TempDir(), "run_pix2text_installer.bat")
+	script := fmt.Sprintf("@echo off\r\ntimeout /t 3 /nobreak > NUL\r\nstart \"\" \"%s\" /S\r\n(goto) 2>nul & del \"%s\"\r\n", tempPath, batPath)
+	if err := os.WriteFile(batPath, []byte(script), 0644); err != nil {
+		return err
+	}
+
+	s.addLog("自动更新", "启动安装脚本，准备退出应用...")
+	cmd := exec.Command("cmd", "/C", batPath)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		s.Shutdown()
+		if app := application.Get(); app != nil {
+			app.Quit()
+		}
+	}()
+	return nil
 }

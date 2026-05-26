@@ -5,3 +5,6 @@ frontend/node_modules
 build/linux/appimage/build
 build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
 .local-release
+
+# 本地发版脚本：包含 R2 endpoint 等私有配置，不上传到公开仓库
+release.ps1

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,20 +19,19 @@ const (
 )
 
 type RuntimeStatus struct {
-	AppVersion        string `json:"appVersion"`
-	PythonVersion     string `json:"pythonVersion"`
-	PythonPath        string `json:"pythonPath"`
-	PythonReady       bool   `json:"pythonReady"`
-	PipReady          bool   `json:"pipReady"`
-	Pix2TextReady     bool   `json:"pix2textReady"`
-	Pix2TextStatus    string `json:"pix2textStatus"`
-	Pix2TextPort      int    `json:"pix2textPort"`
-	Hotkey            string `json:"hotkey"`
-	RuntimeRoot       string `json:"runtimeRoot"`
-	LastError         string `json:"lastError"`
-	ClipboardImageOK  bool   `json:"clipboardImageOK"`
-	UpdateIPNSPath    string `json:"updateIpnsPath"`
-	UpdateManifestURL string `json:"updateManifestUrl"`
+	AppVersion       string `json:"appVersion"`
+	PythonVersion    string `json:"pythonVersion"`
+	PythonPath       string `json:"pythonPath"`
+	PythonReady      bool   `json:"pythonReady"`
+	PipReady         bool   `json:"pipReady"`
+	Pix2TextReady    bool   `json:"pix2textReady"`
+	Pix2TextStatus   string `json:"pix2textStatus"`
+	Pix2TextPort     int    `json:"pix2textPort"`
+	Hotkey           string `json:"hotkey"`
+	RuntimeRoot      string `json:"runtimeRoot"`
+	LastError        string `json:"lastError"`
+	ClipboardImageOK bool   `json:"clipboardImageOK"`
+	UpdateBaseURL    string `json:"updateBaseUrl"`
 }
 
 type OCRResult struct {
@@ -61,15 +61,46 @@ type CommandLog struct {
 	Line  string `json:"line"`
 }
 
+type BatchItem struct {
+	PDF       string `json:"pdf"`
+	Name      string `json:"name"`
+	Status    string `json:"status"`
+	OutputDir string `json:"outputDir"`
+	Markdown  string `json:"markdown"`
+	Error     string `json:"error"`
+}
+
+type BatchStatus struct {
+	Running    bool        `json:"running"`
+	Canceled   bool        `json:"canceled"`
+	Items      []BatchItem `json:"items"`
+	Current    int         `json:"current"`
+	Total      int         `json:"total"`
+	Done       int         `json:"done"`
+	Failed     int         `json:"failed"`
+	Skipped    int         `json:"skipped"`
+	Languages  string      `json:"languages"`
+	OutputRoot string      `json:"outputRoot"`
+	Message    string      `json:"message"`
+}
+
 type ClientService struct {
-	ctx        context.Context
-	runtime    *PythonRuntime
-	p2t        *Pix2TextRunner
-	window     application.Window
-	mu         sync.Mutex
-	hotkeyStop func()
-	lastError  string
-	logs       []CommandLog
+	ctx          context.Context
+	runtime      *PythonRuntime
+	p2t          *Pix2TextRunner
+	window       application.Window
+	logWindow    application.Window
+	batchWindow  application.Window
+	mu           sync.Mutex
+	hotkeyStop   func()
+	lastError    string
+	logs         []CommandLog
+	clipMu       sync.Mutex
+	clipCachedOK bool
+	clipCachedAt time.Time
+	batchMu      sync.Mutex
+	batchState   BatchStatus
+	batchCancel  context.CancelFunc
 }
 
 func NewClientService() *ClientService {
@@ -114,29 +145,85 @@ func (s *ClientService) Shutdown() {
 }
 
 func (s *ClientService) setMainWindow(window application.Window) {
+	s.mu.Lock()
 	s.window = window
+	s.mu.Unlock()
+}
+
+func (s *ClientService) setLogWindow(window application.Window) {
+	s.mu.Lock()
+	s.logWindow = window
+	s.mu.Unlock()
+}
+
+func (s *ClientService) setBatchWindow(window application.Window) {
+	s.mu.Lock()
+	s.batchWindow = window
+	s.mu.Unlock()
+}
+
+// OpenLogWindow 让前端可以直接拉起命令日志窗口。
+func (s *ClientService) OpenLogWindow() {
+	s.mu.Lock()
+	window := s.logWindow
+	s.mu.Unlock()
+	if window == nil {
+		return
+	}
+	window.Show().Focus()
+}
+
+// OpenBatchWindow 让前端可以直接拉起批量转换窗口。
+func (s *ClientService) OpenBatchWindow() {
+	s.mu.Lock()
+	window := s.batchWindow
+	s.mu.Unlock()
+	if window == nil {
+		return
+	}
+	window.Show().Focus()
 }
 
 func (s *ClientService) GetStatus() RuntimeStatus {
 	pyPath, _ := s.runtime.PythonPath()
 	p2tStatus, port := s.p2t.Status()
-	clipboardOK, _ := ClipboardContainsImage()
+	s.mu.Lock()
+	lastError := s.lastError
+	s.mu.Unlock()
 	return RuntimeStatus{
-		AppVersion:        AppVersion,
-		PythonVersion:     DefaultPythonVersion,
-		PythonPath:        pyPath,
-		PythonReady:       s.runtime.IsPythonReady(),
-		PipReady:          s.runtime.IsPipReady(),
-		Pix2TextReady:     s.runtime.IsPix2TextReadyQuick(),
-		Pix2TextStatus:    p2tStatus,
-		Pix2TextPort:      port,
-		Hotkey:            DefaultHotkeyLabel,
-		RuntimeRoot:       filepath.Dir(filepath.Dir(pyPath)),
-		LastError:         s.lastError,
-		ClipboardImageOK:  clipboardOK,
-		UpdateIPNSPath:    AutoUpdateIPNSPath,
-		UpdateManifestURL: AutoUpdateManifestURL,
+		AppVersion:       AppVersion,
+		PythonVersion:    DefaultPythonVersion,
+		PythonPath:       pyPath,
+		PythonReady:      s.runtime.IsPythonReady(),
+		PipReady:         s.runtime.IsPipReady(),
+		Pix2TextReady:    s.runtime.IsPix2TextReadyQuick(),
+		Pix2TextStatus:   p2tStatus,
+		Pix2TextPort:     port,
+		Hotkey:           DefaultHotkeyLabel,
+		RuntimeRoot:      filepath.Dir(filepath.Dir(pyPath)),
+		LastError:        lastError,
+		ClipboardImageOK: s.clipboardImageCached(),
+		UpdateBaseURL:    UpdateBaseURL,
 	}
+}
+
+// clipboardImageCached 在短时间窗口内复用上一次 PowerShell 检测结果，
+// 避免前端每次 refreshStatus 都触发 PowerShell 启动。
+func (s *ClientService) clipboardImageCached() bool {
+	s.clipMu.Lock()
+	if time.Since(s.clipCachedAt) < 1500*time.Millisecond {
+		ok := s.clipCachedOK
+		s.clipMu.Unlock()
+		return ok
+	}
+	s.clipMu.Unlock()
+
+	ok, _ := ClipboardContainsImage()
+	s.clipMu.Lock()
+	s.clipCachedOK = ok
+	s.clipCachedAt = time.Now()
+	s.clipMu.Unlock()
+	return ok
 }
 
 func (s *ClientService) GetLogs() []CommandLog {
@@ -230,7 +317,9 @@ func (s *ClientService) RecognizeClipboardImage() (OCRResult, error) {
 		s.setError(err)
 	}
 	if result.Text != "" {
-		application.Get().Clipboard.SetText(result.Text)
+		if app := application.Get(); app != nil {
+			app.Clipboard.SetText(result.Text)
+		}
 	}
 	s.emitOCR(result)
 	if err != nil {
@@ -261,18 +350,42 @@ func (s *ClientService) ConvertPDF(pdfPath string, outputRoot string, languages 
 }
 
 func (s *ClientService) PickPDF() (string, error) {
-	return application.Get().Dialog.OpenFile().
+	out, err := application.Get().Dialog.OpenFile().
 		SetTitle("选择 PDF 文件").
 		AddFilter("PDF", "*.pdf").
 		PromptForSingleSelection()
+	return out, ignoreDialogCancel(err)
+}
+
+// PickPDFs 弹出多选对话框，让用户一次性挑多个 PDF。
+func (s *ClientService) PickPDFs() ([]string, error) {
+	out, err := application.Get().Dialog.OpenFile().
+		SetTitle("选择 PDF 文件（可多选）").
+		AddFilter("PDF", "*.pdf").
+		PromptForMultipleSelection()
+	return out, ignoreDialogCancel(err)
 }
 
 func (s *ClientService) PickOutputFolder() (string, error) {
-	return application.Get().Dialog.OpenFile().
+	out, err := application.Get().Dialog.OpenFile().
 		CanChooseDirectories(true).
 		CanChooseFiles(false).
 		SetTitle("选择输出文件夹").
 		PromptForSingleSelection()
+	return out, ignoreDialogCancel(err)
+}
+
+// ignoreDialogCancel 把"用户取消对话框"这种正常情况转成 nil error，
+// 避免前端把它当成需要展示的错误。
+func ignoreDialogCancel(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "cancel") {
+		return nil
+	}
+	return err
 }
 
 func (s *ClientService) emit(kind, status, message string) {
@@ -319,10 +432,13 @@ func (s *ClientService) setError(err error) {
 }
 
 func (s *ClientService) showMainWindow() {
-	if s.window == nil {
+	s.mu.Lock()
+	window := s.window
+	s.mu.Unlock()
+	if window == nil {
 		return
 	}
-	s.window.Show().Focus()
+	window.Show().Focus()
 }
 
 func imageDataURL(path string) string {
@@ -331,4 +447,199 @@ func imageDataURL(path string) string {
 		return ""
 	}
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
+}
+
+// GetBatchStatus 返回当前批量任务的快照，供前端打开窗口时初始化状态。
+func (s *ClientService) GetBatchStatus() BatchStatus {
+	s.batchMu.Lock()
+	defer s.batchMu.Unlock()
+	return s.cloneBatchStateLocked()
+}
+
+// StartBatchConvert 启动一个批量转换任务。如果已有任务在运行则报错。
+func (s *ClientService) StartBatchConvert(pdfs []string, outputRoot string, languages string) (BatchStatus, error) {
+	cleaned := make([]string, 0, len(pdfs))
+	for _, p := range pdfs {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			cleaned = append(cleaned, p)
+		}
+	}
+	if len(cleaned) == 0 {
+		err := fmt.Errorf("请至少选择一个 PDF 文件")
+		return s.GetBatchStatus(), err
+	}
+
+	s.batchMu.Lock()
+	if s.batchState.Running {
+		state := s.cloneBatchStateLocked()
+		s.batchMu.Unlock()
+		return state, fmt.Errorf("已经有批量任务在运行")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.batchCancel = cancel
+	items := make([]BatchItem, len(cleaned))
+	for i, p := range cleaned {
+		items[i] = BatchItem{
+			PDF:    p,
+			Name:   filepath.Base(p),
+			Status: "pending",
+		}
+	}
+	s.batchState = BatchStatus{
+		Running:    true,
+		Items:      items,
+		Current:    0,
+		Total:      len(items),
+		Languages:  languages,
+		OutputRoot: outputRoot,
+		Message:    "等待开始...",
+	}
+	state := s.cloneBatchStateLocked()
+	s.batchMu.Unlock()
+
+	s.emitBatch(state)
+	go s.runBatch(ctx, outputRoot, languages)
+	return state, nil
+}
+
+// CancelBatch 中断正在运行的批量任务。已经完成的条目不受影响。
+func (s *ClientService) CancelBatch() BatchStatus {
+	s.batchMu.Lock()
+	cancel := s.batchCancel
+	if s.batchState.Running {
+		s.batchState.Canceled = true
+		s.batchState.Message = "正在中断..."
+	}
+	state := s.cloneBatchStateLocked()
+	s.batchMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	s.emitBatch(state)
+	return state
+}
+
+func (s *ClientService) runBatch(ctx context.Context, outputRoot string, languages string) {
+	defer func() {
+		s.batchMu.Lock()
+		s.batchState.Running = false
+		s.batchCancel = nil
+		if s.batchState.Canceled {
+			s.batchState.Message = fmt.Sprintf("批量任务已中断（完成 %d / 失败 %d / 跳过 %d，共 %d 个）",
+				s.batchState.Done, s.batchState.Failed, s.batchState.Skipped, s.batchState.Total)
+		} else {
+			s.batchState.Message = fmt.Sprintf("批量任务完成（成功 %d / 失败 %d，共 %d 个）",
+				s.batchState.Done, s.batchState.Failed, s.batchState.Total)
+		}
+		state := s.cloneBatchStateLocked()
+		s.batchMu.Unlock()
+		s.emitBatch(state)
+		s.addLog("批量转换", state.Message)
+	}()
+
+	s.batchMu.Lock()
+	s.batchState.Message = "正在检查运行环境..."
+	state := s.cloneBatchStateLocked()
+	s.batchMu.Unlock()
+	s.emitBatch(state)
+
+	if err := s.runtime.EnsurePix2Text(); err != nil {
+		s.batchMu.Lock()
+		s.batchState.Message = "运行环境准备失败: " + err.Error()
+		// 把所有 pending 标记为 error
+		for i := range s.batchState.Items {
+			if s.batchState.Items[i].Status == "pending" {
+				s.batchState.Items[i].Status = "error"
+				s.batchState.Items[i].Error = err.Error()
+				s.batchState.Failed++
+			}
+		}
+		state := s.cloneBatchStateLocked()
+		s.batchMu.Unlock()
+		s.emitBatch(state)
+		return
+	}
+
+	for i := 0; ; i++ {
+		s.batchMu.Lock()
+		if i >= len(s.batchState.Items) {
+			s.batchMu.Unlock()
+			return
+		}
+		canceled := s.batchState.Canceled
+		pdf := s.batchState.Items[i].PDF
+		if canceled {
+			// 把剩余 pending 项标记为跳过
+			for j := i; j < len(s.batchState.Items); j++ {
+				if s.batchState.Items[j].Status == "pending" {
+					s.batchState.Items[j].Status = "skipped"
+					s.batchState.Skipped++
+				}
+			}
+			state := s.cloneBatchStateLocked()
+			s.batchMu.Unlock()
+			s.emitBatch(state)
+			return
+		}
+		s.batchState.Current = i
+		s.batchState.Items[i].Status = "running"
+		s.batchState.Message = fmt.Sprintf("(%d/%d) 正在转换 %s", i+1, len(s.batchState.Items), filepath.Base(pdf))
+		state := s.cloneBatchStateLocked()
+		s.batchMu.Unlock()
+		s.emitBatch(state)
+		s.addLog("批量转换", state.Message)
+
+		result, err := s.p2t.ConvertPDFContext(ctx, pdf, outputRoot, languages)
+
+		s.batchMu.Lock()
+		// ctx.Err() != nil 说明是用户中断导致的失败
+		if ctx.Err() != nil {
+			s.batchState.Items[i].Status = "canceled"
+			s.batchState.Items[i].Error = "用户中断"
+			s.batchState.Items[i].OutputDir = result.OutputDir
+			s.batchState.Items[i].Markdown = result.Markdown
+			s.batchState.Skipped++
+			// 剩余的也标记跳过
+			for j := i + 1; j < len(s.batchState.Items); j++ {
+				if s.batchState.Items[j].Status == "pending" {
+					s.batchState.Items[j].Status = "skipped"
+					s.batchState.Skipped++
+				}
+			}
+			state := s.cloneBatchStateLocked()
+			s.batchMu.Unlock()
+			s.emitBatch(state)
+			return
+		}
+		s.batchState.Items[i].OutputDir = result.OutputDir
+		s.batchState.Items[i].Markdown = result.Markdown
+		if err != nil {
+			s.batchState.Items[i].Status = "error"
+			s.batchState.Items[i].Error = err.Error()
+			s.batchState.Failed++
+		} else {
+			s.batchState.Items[i].Status = "done"
+			s.batchState.Done++
+		}
+		state = s.cloneBatchStateLocked()
+		s.batchMu.Unlock()
+		s.emitBatch(state)
+	}
+}
+
+func (s *ClientService) cloneBatchStateLocked() BatchStatus {
+	items := make([]BatchItem, len(s.batchState.Items))
+	copy(items, s.batchState.Items)
+	state := s.batchState
+	state.Items = items
+	return state
+}
+
+func (s *ClientService) emitBatch(state BatchStatus) {
+	app := application.Get()
+	if app == nil {
+		return
+	}
+	app.Event.Emit("batch:update", state)
 }

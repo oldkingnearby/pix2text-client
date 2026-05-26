@@ -12,15 +12,17 @@ import * as main$0 from "../../../../../pix2textclient/models.js";
 
 function configure() {
     Object.freeze(Object.assign($Create.Events, {
-        "log:entry": $$createType0,
-        "ocr:result": $$createType1,
-        "task:update": $$createType2,
+        "batch:update": $$createType0,
+        "log:entry": $$createType1,
+        "ocr:result": $$createType2,
+        "task:update": $$createType3,
     }));
 }
 
 // Private type creation functions
-const $$createType0 = main$0.CommandLog.createFrom;
-const $$createType1 = main$0.OCRResult.createFrom;
-const $$createType2 = main$0.TaskUpdate.createFrom;
+const $$createType0 = main$0.BatchStatus.createFrom;
+const $$createType1 = main$0.CommandLog.createFrom;
+const $$createType2 = main$0.OCRResult.createFrom;
+const $$createType3 = main$0.TaskUpdate.createFrom;
 
 configure();

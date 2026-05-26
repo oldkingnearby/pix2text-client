@@ -101,32 +101,33 @@ bin\pix2text-client-amd64-installer.exe
 
 ## 自动更新
 
-客户端内置更新源：
+客户端启动后约 30 秒会静默检查更新，托盘菜单 / 主界面也提供「检查更新」按钮。
+更新源固定为：
 
 ```text
-/ipns/pix2text-client.oldking.club
+https://hk.oldking.club/ipns/pix2text-client.oldking.club/
 ```
 
-默认通过公共网关读取：
+远端只需要两个文件：
 
-```text
-https://ipfs.io/ipns/pix2text-client.oldking.club/latest.json
-```
+- `version.txt`：纯文本，内容是当前发布版本号（例如 `0.1.0`）
+- `pix2text-client-amd64-installer.exe`：NSIS 安装包
 
-`latest.json` 建议格式：
+客户端先 GET `version.txt`，若与本地 `AppVersion` 不一致就弹窗询问；
+用户确认后下载安装包到临时目录，写一个延时 3 秒的 `.bat`
+（静默运行 `installer.exe /S` 后自删），随即退出本进程，让 NSIS 接管安装。
 
-```json
-{
-  "version": "0.1.0",
-  "release_url": "https://github.com/oldkingnearby/pix2text-client/releases/tag/v0.1.0",
-  "download_url": "https://github.com/oldkingnearby/pix2text-client/releases/download/v0.1.0/pix2text-client-amd64-installer.exe",
-  "sha256": "",
-  "notes": "首次公开版本",
-  "published_at": "2026-05-26T00:00:00+08:00"
-}
-```
+发版（打包 + 上传 R2 + 创建 GitHub Release）由本地脚本 `release.ps1` 完成。
+该脚本含私有 R2 endpoint，不提交到公开仓库（已在 `.gitignore` 中忽略）。
+公开仓库每次同步发布对应的 GitHub Release，安装包既可以从 IPNS 网关下载，
+也可以从 [Releases](https://github.com/oldkingnearby/pix2text-client/releases) 下载。
 
-自动更新的打包和 IPNS 上传脚本不放入公开仓库；公开仓库只保留客户端检查逻辑。安装包可以发布到 GitHub Releases，IPNS 清单中的下载地址指向对应 Release 资产。
+### 发版前需要同步两个地方的版本号
+
+1. `build/config.yml` 的 `info.version`
+2. `update.go` 顶部的 `AppVersion`
+
+`release.ps1` 会校验这两处是否一致，不一致时会提示。
 
 ## 项目结构
 
@@ -147,3 +148,7 @@ https://ipfs.io/ipns/pix2text-client.oldking.club/latest.json
 Pix2Text 模型和依赖体积较大，首次安装或首次启动服务可能需要较长时间。遇到问题时可以从托盘菜单打开“命令日志”，查看完整命令输出。
 
 本项目不是 Pix2Text 官方客户端，只是一个 Windows 桌面封装。Pix2Text 项目见 [breezedeus/Pix2Text](https://github.com/breezedeus/Pix2Text)。
+
+## 许可证
+
+[MIT](LICENSE)
