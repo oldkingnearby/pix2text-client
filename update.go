@@ -96,7 +96,9 @@ func (s *ClientService) checkForUpdate(silent bool) (UpdateInfo, error) {
 		return info, err
 	}
 
-	info.LatestVersion = strings.TrimSpace(string(body))
+	// 防御性处理：远端 version.txt 如果被某些工具写成 UTF-8 with BOM，
+	// 单纯 TrimSpace 不会去掉 BOM，会导致版本永远不等于本地。
+	info.LatestVersion = strings.TrimSpace(strings.TrimPrefix(string(body), "\ufeff"))
 	if info.LatestVersion == "" {
 		err := fmt.Errorf("远端 version.txt 为空")
 		info.Error = err.Error()
